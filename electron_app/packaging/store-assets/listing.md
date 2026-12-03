@@ -139,8 +139,10 @@ First Microsoft Store release: AI culling, AI retouching, pro editor, digital em
 6. **商店一览（Store listing）**：按上文 zh-CN / en-US 填写；上传 store-logo-300x300.png、hero-1920x1080、截图（≥1 张）。
 7. **属性**：类别=照片和视频；声明：应用含第三方开源代码（GPL-3.0，源码链接 GitHub）；可访问性声明按默认；系统要求勾选 Windows 10+ 桌面版。
 8. **年龄分级问卷**：全部"否"（无暴力/赌博/成人内容/在线交互），预期 3+。
-9. **认证备注（Notes for certification）**（英文填写，供审核员参考）：
-   > LensPilot is a free open-source (GPL-3.0) desktop app for photographers. On first use it downloads its AI model weights (~50MB) from the developer's own server over HTTPS and then runs fully offline. Tethered shooting (optional, in-app guided) triggers a standard Windows UAC prompt to install a camera driver. Cloud album features require a free account on the developer's service and are optional — all app features work without an account. No paid content is gated inside the app.
+9. **认证备注（Notes for certification）**（英文填写，供审核员参考；测试账号密码在此处一并给出，勿写进公开仓库）：
+   > LensPilot is a free open-source (GPL-3.0) desktop app for photographers, packaged as MSIX (desktop bridge, full trust). All app features work fully offline and without any account. On first use it downloads its AI scoring model (~45MB, CPU edition) from the developer's own server over HTTPS; the built-in AI assistant uses a local LLM bundled with the app and needs no API key. Tethered shooting (optional, in-app guided) triggers a standard Windows UAC prompt to install a camera driver (libwdi/WinUSB); without a camera or driver the app degrades to folder-watch mode and everything else works. Cloud album delivery needs a free account (2GB storage) — it is optional, and no paid content is gated inside the app. This store build does not self-update: updates are delivered through Microsoft Store.
+   >
+   > Test account for review (free tier, cloud features): admin@pilot.com / <在此填新密码>
 10. **提交认证**：一般 24–48 小时出结果；被拒时按报告修复后重新提交同一包（包号会自动 +1）。
 
 ## 截图清单（Partner Center 至少 1 张，推荐 4–8 张）
