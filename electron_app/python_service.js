@@ -4,6 +4,51 @@ const fs = require('fs');
 const { EventEmitter } = require('events');
 const { randomUUID } = require('crypto');
 
+// Whitelist-safe env: only pass essential vars to the Python child process.
+//
+// USERNAME is NOT optional: torchvision's import chain goes through
+// torch._inductor → getpass.getuser(), which on Windows raises
+// "No username set in the environment" when USERNAME/USER/LOGNAME are all
+// missing — that made the PyTorch (GPU) model unloadable in the packaged
+// app. (Dev mode inherits the full env, so it only showed up for users.)
+const ALLOWED_ENV_VARS = new Set([
+  // identity / home
+  'USERNAME', 'USER', 'LOGNAME', 'USERDOMAIN', 'COMPUTERNAME',
+  'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH',
+  // process / paths
+  'PATH', 'PATHEXT', 'COMSPEC', 'OS', 'TEMP', 'TMP', 'TMPDIR',
+  'SYSTEMROOT', 'WINDIR', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA',
+  'ALLUSERSPROFILE', 'PUBLIC', 'PROGRAMFILES', 'PROGRAMFILES(X86)',
+  'PROGRAMW6432', 'COMMONPROGRAMFILES', 'COMMONPROGRAMFILES(X86)', 'COMMONPROGRAMW6432',
+  'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_IDENTIFIER',
+  // locale / XDG
+  'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME',
+  'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'PYTHONPATH',
+  // networking — the backend downloads models over urllib, which reads
+  // these; keep it consistent with what the Electron side would use
+  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+  'SSL_CERT_FILE', 'SSL_CERT_DIR', 'REQUESTS_CA_BUNDLE',
+]);
+// Prefixed families that never carry secrets but are legitimate user
+// tuning / app overrides (APS_* and LENSPILOT_* are read by the backend
+// but were silently dropped before, so those knobs never worked packaged).
+const ALLOWED_ENV_PREFIXES = ['CUDA_', 'CUDNN_', 'TORCH_', 'PYTORCH_', 'NVIDIA_',
+  'OMP_NUM', 'MKL_NUM', 'LENSPILOT_', 'APS_'];
+
+function buildSafeEnv(sourceEnv, userDataDir) {
+  const safeEnv = {};
+  for (const key of Object.keys(sourceEnv)) {
+    const up = key.toUpperCase();
+    if (ALLOWED_ENV_VARS.has(up) || ALLOWED_ENV_PREFIXES.some((p) => up.startsWith(p))) {
+      safeEnv[key] = sourceEnv[key];
+    }
+  }
+  safeEnv.PYTHONUNBUFFERED = '1';
+  safeEnv.PYTHONIOENCODING = 'utf-8';
+  safeEnv.APS_USER_DATA = userDataDir || '';
+  return safeEnv;
+}
+
 class PythonService extends EventEmitter {
   constructor() {
     super();
@@ -16,12 +61,44 @@ class PythonService extends EventEmitter {
     this._restartAttempts = 0;      // P1-34: consecutive crash-restart counter
     this._maxRestarts = 5;          // P1-34: give up after this many consecutive crashes
     this._stderrTail = '';          // rolling stderr buffer for startup diagnostics
+    this._restartTimer = null;      // pending auto-restart (cleared by a manual restart)
+    // Cold start on a slow disk (HDD / antivirus scanning the freshly staged
+    // CUDA DLLs) can exceed 60s on the GPU build; only the failure path waits.
+    this._startupTimeout = 120000;
+  }
+
+  /**
+   * Report a backend that could not be started (timeout / spawn error) to the
+   * renderer so the user sees WHY the status dot is red instead of a bare
+   * "disconnected". Only the first line of the cause is surfaced.
+   */
+  _emitStartFailure(err) {
+    const reason = String((err && err.message) || err || 'unknown error');
+    this.emit('status', { running: false, failed: true, reason: 'startup_failed', error: reason });
+  }
+
+  /**
+   * Manual retry after the auto-restart budget (or a startup failure) is
+   * exhausted. Resets the crash counter and starts a fresh process.
+   */
+  async restart() {
+    if (this.isRunning()) return true;
+    clearTimeout(this._restartTimer);   // else the pending auto-restart would spawn a second child
+    this._restartTimer = null;
+    this._restartAttempts = 0;
+    try {
+      await this.start();
+      return true;
+    } catch (_) {
+      return false; // cause already emitted via 'status'
+    }
   }
 
   /**
    * Start the Python backend process.
    */
   async start() {
+    if (this.isRunning()) return;   // already up: never spawn a second child
     let cmd, args, cwd;
 
     const pbDir = path.join(process.resourcesPath || '', 'python_backend');
@@ -83,21 +160,7 @@ class PythonService extends EventEmitter {
       userDataDir = app.getPath('userData');
     } catch (_) { /* dev mode without electron app context — Python falls back */ }
 
-    // Whitelist-safe env: only pass essential vars to Python child process
-    const safeEnv = {};
-    const allowedVars = new Set([
-      'PATH', 'HOME', 'USERPROFILE', 'TEMP', 'TMP', 'TMPDIR',
-      'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'windir',
-      'APPDATA', 'LOCALAPPDATA', 'XDG_CACHE_HOME', 'XDG_DATA_HOME',
-      'LANG', 'LC_ALL', 'LC_CTYPE', 'PYTHONPATH',
-      'CUDA_PATH', 'CUDA_VISIBLE_DEVICES',
-    ]);
-    for (const key of allowedVars) {
-      if (process.env[key] !== undefined) safeEnv[key] = process.env[key];
-    }
-    safeEnv.PYTHONUNBUFFERED = '1';
-    safeEnv.PYTHONIOENCODING = 'utf-8';
-    safeEnv.APS_USER_DATA = userDataDir || '';
+    const safeEnv = buildSafeEnv(process.env, userDataDir);
 
     this.process = spawn(cmd, args, {
       cwd: cwd,
@@ -107,18 +170,25 @@ class PythonService extends EventEmitter {
 
     this._running = true;
 
-    this.process.stdout.on('data', (chunk) => {
-      this._handleStdout(chunk.toString());
+    // setEncoding routes both streams through a StringDecoder, so a UTF-8
+    // character split across pipe chunk boundaries is reassembled instead of
+    // becoming U+FFFD — `chunk.toString()` per 'data' event corrupted Chinese
+    // paths / log text whenever a boundary landed mid-character.
+    this.process.stdout.setEncoding('utf8');
+    this.process.stderr.setEncoding('utf8');
+
+    this.process.stdout.on('data', (text) => {
+      this._handleStdout(text);
     });
 
-    this.process.stderr.on('data', (chunk) => {
-      const text = chunk.toString().trim();
+    this.process.stderr.on('data', (text) => {
+      const line = text.trim();
       // Keep a rolling tail so a failed startup can report the real cause
-      this._stderrTail = (this._stderrTail + chunk.toString()).slice(-4000);
-      if (text) {
-        console.error('[python stderr]', text);
+      this._stderrTail = (this._stderrTail + text).slice(-4000);
+      if (line) {
+        console.error('[python stderr]', line);
         // Some log messages come through stderr
-        this.emit('event', 'log', { message: text, level: 'stderr' });
+        this.emit('event', 'log', { message: line, level: 'stderr' });
       }
     });
 
@@ -143,14 +213,19 @@ class PythonService extends EventEmitter {
         }
         const delay = Math.min(60000, 2000 * Math.pow(2, this._restartAttempts - 1));
         console.log(`[python-service] Auto-restarting in ${delay}ms (attempt ${this._restartAttempts}/${this._maxRestarts})...`);
-        setTimeout(() => this.start(), delay);
+        // start() returns a promise that rejects on startup timeout; an
+        // unhandled rejection there surfaces as a main-process error dialog.
+        this._restartTimer = setTimeout(() => {
+          this._restartTimer = null;
+          this.start().catch((err) => this._emitStartFailure(err));
+        }, delay);
       }
     });
 
     this.process.on('error', (err) => {
       console.error('Failed to start Python process:', err.message);
       this._running = false;
-      this.emit('status', { running: false, error: err.message });
+      this.emit('status', { running: false, failed: true, reason: 'spawn_failed', error: err.message });
       // Fail the startup promise fast with the real cause (e.g. ENOENT) instead
       // of making the user wait for the 60s timeout.
       if (this._startupReject) {
@@ -182,8 +257,10 @@ class PythonService extends EventEmitter {
         const tail = this._stderrTail.trim()
           ? `\n[python stderr]\n${this._stderrTail.trim().slice(-1500)}` : '';
         this._killChild();
-        settle(reject, new Error(`Python backend startup timeout${exited}${tail}`));
-      }, 60000);
+        const err = new Error(`Python backend startup timeout${exited}${tail}`);
+        settle(reject, err);
+        this._emitStartFailure(err);
+      }, this._startupTimeout);
 
       const onStatus = (status) => {
         if (status.ready) {
@@ -201,6 +278,9 @@ class PythonService extends EventEmitter {
   stop() {
     if (this.process) {
       this._running = false;
+      this._autoRestart = false;   // app is shutting down: never respawn
+      clearTimeout(this._restartTimer);
+      this._restartTimer = null;
       // Send shutdown command gracefully
       try {
         this._send({ command: 'shutdown', params: {} });
@@ -227,10 +307,18 @@ class PythonService extends EventEmitter {
       // default on a real shoot; a timed-out UI must never start a second
       // concurrent loop while the backend is still working.
       // get_thumbnails decodes RAW in batches — a 30-photo batch can exceed 60s.
+      // The rest walk whole folders, run heavy native code (stitching / CLIP /
+      // dedup hashes / driver install behind a UAC prompt) or download model
+      // weights — all legitimately slower than 60s on an HDD laptop.
       const longCmds = ['upload_photos', 'load_model', 'download_model', 'switch_backend', 'agent_run', 'coach_advise',
         'agent_download_local_model',
         'score_photos', 'score_files', 'apply_selection', 'export_photos', 'apply_watermark', 'get_thumbnails',
-        'scan_retouched'];
+        'scan_retouched',
+        'auto_tag_photos', 'deep_dedup', 'dedup_burst', 'detect_blur', 'detect_eyes',
+        'reference_import', 'reference_suggest_params', 'segment_warmup',
+        'batch_apply_edits', 'batch_export_edited', 'batch_apply_preset', 'apply_preset_thumbnails',
+        'merge_hdr', 'merge_panorama', 'import_xmp_presets', 'import_lr_develop', 'export_xmp',
+        'scan_images', 'list_images_in_folder', 'tether_install_driver', 'auto_tone_download', 'auto_tone_editor'];
       const timeout = longCmds.includes(command) ? 1800000 : this._cmdTimeout;
       const timer = setTimeout(() => {
         this.pending.delete(id);
@@ -311,4 +399,4 @@ class PythonService extends EventEmitter {
   }
 }
 
-module.exports = { PythonService };
+module.exports = { PythonService, buildSafeEnv };

@@ -22,6 +22,7 @@ from model_loader import (
     get_backend_pref_info, _read_backend_pref, _write_backend_pref, _cuda_available,
     compute_blur_score, extract_deep_feature, extract_context_feature, detect_eyes, load_eye_model,
     preprocess_image, infer_batch, get_backend_info,
+    gpu_fallback_reason, is_repairable_load_error, describe_load_error,
 )
 import score_cache
 
@@ -227,10 +228,19 @@ def handle_load_model(params):
         send_log("本地未找到模型文件，开始从服务器下载...", "info")
         return _download_and_reload(model_dir, backend=backend)
     except Exception as e:
-        # Model files exist but failed to load (e.g. onnx present but .data
-        # missing → ONNX Runtime raises, not FileNotFoundError). Try a forced
-        # re-download to repair a partial/incomplete download, once.
-        send_log(f"模型加载异常，尝试强制重新下载修复: {e}", "warn")
+        # Model files exist but failed to load. Only a corrupt / truncated
+        # file is worth a forced re-download; a runtime that cannot be
+        # imported (missing DLL, unsupported GPU, version skew) would make
+        # the user re-download 130 MB just to see the same error again.
+        if not is_repairable_load_error(e):
+            friendly = describe_load_error(e)
+            send_log(f"模型运行环境异常（重新下载无法解决）: {friendly}", "error")
+            send_event("model_error", {"error": friendly, "repairable": False})
+            raise RuntimeError(friendly) from e
+        # e.g. onnx present but .data missing → ONNX Runtime raises, not
+        # FileNotFoundError. Try a forced re-download to repair a
+        # partial/incomplete download, once.
+        send_log(f"模型文件损坏，尝试强制重新下载修复: {e}", "warn")
         _model_loader_reset()
         try:
             return _download_and_reload(model_dir, force=True, backend=backend)
@@ -277,6 +287,9 @@ def _model_loader_reset():
         ml._config = None
         ml._model_file_path = None
         ml._model_file_size = 0
+        # A reload must try the accelerator again — an earlier CPU fallback
+        # belongs to the previous model instance.
+        ml._gpu_disabled_reason = None
     except Exception:
         pass
 
@@ -307,11 +320,17 @@ def _model_result(model, device, backend, config):
     img_size = config.get("data", {}).get("img_size", 224) if config else 224
     device_name = str(device).upper() if isinstance(device, str) else (
         "GPU" if str(device) == "cuda" else "MPS" if str(device) == "mps" else "CPU")
-    return {
+    out = {
         "model_name": f"{model_name} ({backend})",
         "device": device_name,
         "img_size": img_size,
     }
+    # GPU package running on CPU because the accelerator failed its self-test:
+    # tell the renderer why, so "device: CPU" is not mistaken for a bug.
+    reason = gpu_fallback_reason()
+    if reason and backend == "pytorch":
+        out["fallback_reason"] = reason
+    return out
 
 
 def handle_scan_images(params):
@@ -1056,6 +1075,22 @@ def handle_set_manual_keep(params):
     return {"ok": True}
 
 
+def _pair_entry(row):
+    """One photo of an A/B pair. The renderer cannot decode RAW/HEIC originals
+    (local-image:// returns raw bytes), so always hand it a usable thumbnail."""
+    thumb = row.get("thumb_path", "") or ""
+    if thumb and not os.path.exists(thumb):
+        thumb = ""
+    if not thumb:
+        try:
+            img = _load_image_rgb(row["path"])
+            thumb = make_thumbnail(img, row["path"]) if img else ""
+        except Exception:
+            thumb = ""
+    return {"path": row["path"], "filename": os.path.basename(row["path"]),
+            "score": row.get("score", 0), "thumb": thumb}
+
+
 def handle_get_comparison_pair(params):
     """Return two scored photos for A/B comparison (preference learning)."""
     folder = params.get("folder", "")
@@ -1063,19 +1098,14 @@ def handle_get_comparison_pair(params):
         return {"error": "invalid_folder"}
     mv = model_version()
     rows = score_cache.get_folder(folder, mv)
-    scored = [r for r in rows if r.get("score", 0) > 0]
+    # Files may have been moved/deleted since scoring — never pair a ghost.
+    scored = [r for r in rows if r.get("score", 0) > 0 and os.path.exists(r.get("path", ""))]
     if len(scored) < 2:
         return {"error": "not_enough_scored", "count": len(scored),
                 "hint": "请先对文件夹进行 AI 评分"}
     import random
     a, b = random.sample(scored, 2)
-    return {
-        # score_cache rows have no filename column — derive it from the path.
-        "photo_a": {"path": a["path"], "filename": os.path.basename(a["path"]),
-                     "score": a.get("score", 0), "thumb": a.get("thumb_path", "")},
-        "photo_b": {"path": b["path"], "filename": os.path.basename(b["path"]),
-                     "score": b.get("score", 0), "thumb": b.get("thumb_path", "")},
-    }
+    return {"photo_a": _pair_entry(a), "photo_b": _pair_entry(b)}
 
 
 def handle_record_comparison(params):

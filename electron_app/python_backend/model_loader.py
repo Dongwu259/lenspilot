@@ -9,9 +9,11 @@ Supports:
 """
 
 import os
+import re
 import sys
 import io
 import tempfile
+import threading
 import numpy as np
 from PIL import Image
 
@@ -110,11 +112,36 @@ BACKEND_FILES = {
     'pytorch': {'best_model.pth', 'resnet18.yaml'},
 }
 
+def _urlopen(req, timeout):
+    """urllib.request.urlopen with a direct-connection fallback.
+
+    urllib picks up the Windows system proxy. If a proxy is enabled but its
+    client is not running (a very common leftover: Clash / V2Ray in system
+    proxy mode after being closed), every request dies with a connection
+    error before reaching the real host. Retry once with proxies disabled.
+    """
+    import urllib.request
+    import urllib.error
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError:
+        raise                      # the host answered — not a proxy problem
+    except urllib.error.URLError:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        return opener.open(req, timeout=timeout)
+
+
 def _download_one_file(url, local, filename, desc):
     """Download a single file with resume + sha256 verification + retry.
 
     P0-3: resumes from a partial .tmp via HTTP Range, verifies against
     <file>.sha256 when available, and retries up to 3 times on failure.
+
+    A transfer that ends early without an exception (server closed the
+    connection) is detected by comparing against Content-Length and treated
+    as a retryable failure — a truncated model used to be accepted whenever
+    the checksum sidecar could not be fetched, and then never re-downloaded
+    because the file "existed".
     """
     import urllib.request
     import hashlib
@@ -124,8 +151,8 @@ def _download_one_file(url, local, filename, desc):
     total_size = 0
     try:
         head_req = urllib.request.Request(url, method='HEAD')
-        head_resp = urllib.request.urlopen(head_req, timeout=10)
-        total_size = int(head_resp.headers.get('Content-Length', 0))
+        head_resp = _urlopen(head_req, timeout=10)
+        total_size = int(head_resp.headers.get('Content-Length', 0) or 0)
         head_resp.close()
     except Exception:
         total_size = 0
@@ -140,7 +167,7 @@ def _download_one_file(url, local, filename, desc):
                 headers['Range'] = f'bytes={offset}-'
 
             req = urllib.request.Request(url, headers=headers)
-            resp = urllib.request.urlopen(req, timeout=300)
+            resp = _urlopen(req, timeout=300)
             # If server ignored Range (200 instead of 206), restart from scratch
             if offset > 0 and resp.status != 206:
                 offset = 0
@@ -149,6 +176,14 @@ def _download_one_file(url, local, filename, desc):
                 mode = 'ab'
 
             downloaded_bytes = offset
+            # Expected final size: HEAD's Content-Length, or the GET's own
+            # (on a 206 it is the *remaining* length). 0 → unknown (chunked).
+            try:
+                clen = int(resp.headers.get('Content-Length', 0) or 0)
+            except (TypeError, ValueError):
+                clen = 0
+            if clen:
+                total_size = (offset + clen) if resp.status == 206 else clen
             last_report = 0
             start_time = time_module()
 
@@ -169,6 +204,9 @@ def _download_one_file(url, local, filename, desc):
                             'total': total_size,
                         })
             resp.close()
+
+            if total_size and downloaded_bytes != total_size:
+                raise IOError(f"incomplete download: {downloaded_bytes} of {total_size} bytes")
 
             # P0-3: verify sha256 if the server provides a .sha256 sidecar
             sha_ok, sha_msg = _verify_sha256(url, tmp, filename)
@@ -601,9 +639,91 @@ class ResNet18Scorer:
             raise RuntimeError(
                 f"Checkpoint key mismatch: {len(missing)}/{len(missing) + len(state_dict)} "
                 f"keys failed to load — refusing to score with near-random weights")
+        # Inference only: Grad-CAM needs gradients w.r.t. the *input*, not the
+        # weights. Freezing them skips every weight-gradient convolution in the
+        # backward pass (faster, less VRAM, fewer cuDNN engines required).
+        for p in self.backbone.parameters():
+            p.requires_grad_(False)
         self.backbone = self.backbone.to(device)
         self.backbone.eval()
         return self
+
+
+# ── Device selection + accelerator failover ──
+#
+# "Is a GPU visible" and "can this GPU actually run the model" are different
+# questions. A card whose architecture is not in the wheel (cu128 ships
+# sm_75…sm_120 — no GTX 10-series Pascal), a too-old driver, or a cuDNN
+# engine this build lacks all pass torch.cuda.is_available() and then fail on
+# the first forward pass — which used to turn every photo into a failed score
+# ("×"). Load time now runs a real forward pass; any accelerator failure, at
+# load or later, moves the model to CPU and says why.
+
+_infer_lock = threading.RLock()
+_gpu_disabled_reason = None   # why the accelerator was given up on (None = in use)
+
+
+def _on_accelerator():
+    return _backend == 'pytorch' and _device is not None and _device.type in ('cuda', 'mps')
+
+
+def _to_device(tensor):
+    """Put a (N,3,H,W) tensor on the active device as a contiguous NCHW batch.
+
+    torchvision's ToTensor returns a channels-last view; cuDNN selects
+    different convolution engines for that layout, and not all of them exist
+    in the trimmed GPU build — the batch scorer always fed contiguous NCHW and
+    worked while single-image feature extraction failed.
+    """
+    return tensor.contiguous().to(_device)
+
+
+def _fallback_to_cpu(reason):
+    """Move the loaded PyTorch model to CPU. Never raises."""
+    global _device, _gpu_disabled_reason
+    try:
+        import torch
+        _model.backbone.to('cpu')
+        _device = torch.device('cpu')
+        _gpu_disabled_reason = reason
+        msg = f"GPU 推理不可用，已自动回退 CPU 推理（速度较慢但结果一致）: {reason}"
+        try:
+            from service import send_log, send_event
+            send_log(msg, "warn")
+            send_event("model_fallback", {"reason": reason})
+        except Exception:
+            pass
+        print(f"[model_loader] {msg}")
+    except Exception as e:
+        print(f"[model_loader] fallback to CPU failed: {e}")
+
+
+def _guarded_forward(fn, what):
+    """Run fn() (tensor creation + forward) under the inference lock. If it
+    fails on an accelerator, drop to CPU and retry once; a CPU failure, or a
+    second failure, propagates to the caller."""
+    with _infer_lock:
+        try:
+            return fn()
+        except Exception as e:
+            if not _on_accelerator():
+                raise
+            reason = f"{what}: {type(e).__name__}: {e}"   # `e` is unbound after the except block
+        _fallback_to_cpu(reason)
+        return fn()
+
+
+def _accelerator_self_test():
+    """One real forward pass on the accelerator right after load. Returns the
+    failure reason, or None if the accelerator works."""
+    import torch
+    try:
+        with _infer_lock, torch.no_grad():
+            _model.backbone(torch.zeros(1, 3, _img_size, _img_size, device=_device))
+        return None
+    except Exception as e:
+        _fallback_to_cpu(f"{type(e).__name__}: {e}")
+        return _gpu_disabled_reason
 
 
 def _load_pytorch(pth_path):
@@ -628,6 +748,12 @@ def _load_pytorch(pth_path):
     _transform = _get_transform()
     _model_file_path = pth_path
     _model_file_size = os.path.getsize(pth_path)
+    if _device.type in ('cuda', 'mps'):
+        try:
+            _accelerator_self_test()
+        except Exception as e:
+            # self-test already moved to CPU; only a CPU-side failure lands here
+            _fallback_to_cpu(f"self-test error: {e}")
     return _model
 
 
@@ -723,10 +849,13 @@ def _infer(pil_img):
         score = float(_model.run(None, inputs)[0][0][0])
     else:
         import torch
-        tensor = out.unsqueeze(0) if hasattr(out, 'unsqueeze') else torch.from_numpy(_np.asarray(out)).unsqueeze(0)
-        tensor = tensor.to(_device)
-        with torch.no_grad():
-            score = _model.backbone(tensor).cpu().item()
+
+        def _run():
+            tensor = out.unsqueeze(0) if hasattr(out, 'unsqueeze') else torch.from_numpy(_np.asarray(out)).unsqueeze(0)
+            with torch.no_grad():
+                return _model.backbone(_to_device(tensor)).cpu().item()
+
+        score = _guarded_forward(_run, "inference")
 
     # Denormalize to 1-10. The model is trained with normalized labels
     # (label.normalize: true), so the raw output is in (0,1) and must be
@@ -799,9 +928,13 @@ def infer_batch(prepped):
             raws = [float(x) for x in out.reshape(-1)]
     else:
         import torch
-        tensor = torch.from_numpy(batch).to(_device)
-        with torch.no_grad():
-            raws = [float(x) for x in _model.backbone(tensor).reshape(-1).cpu().numpy()]
+
+        def _run():
+            with torch.no_grad():
+                return _model.backbone(_to_device(torch.from_numpy(batch))).reshape(-1).cpu().numpy()
+
+        out = _guarded_forward(_run, "batch inference")
+        raws = [float(x) for x in out]
 
     return [_denormalize_score(s) for s in raws]
 
@@ -809,6 +942,47 @@ def infer_batch(prepped):
 def get_backend_info():
     """Return current backend info string."""
     return _backend or 'none', str(_device) if _device else 'N/A'
+
+
+def gpu_fallback_reason():
+    """Why the PyTorch backend stopped using the accelerator (None if it is in use)."""
+    return _gpu_disabled_reason
+
+
+# Load failures that re-downloading the model files cannot fix: missing /
+# broken runtime DLLs, unsupported GPU, version skew. Re-downloading 130 MB
+# before surfacing these only hid the real error behind a long wait.
+_ENV_FAULT_RE = re.compile(
+    r"dll load failed|no module named|cuda error|cudnn|no kernel image|out of memory"
+    r"|cublas|failed to initialize|not compiled|unsupported|driver", re.I)
+
+
+def is_repairable_load_error(exc):
+    """True when a forced re-download can plausibly fix a model load failure
+    (truncated / corrupt files, missing ONNX external data). False for
+    environment faults."""
+    if isinstance(exc, (ImportError, AttributeError, SyntaxError, FileNotFoundError)):
+        return False
+    if isinstance(exc, OSError) and not isinstance(exc, EOFError):
+        return False          # "DLL load failed while importing ..." etc.
+    if isinstance(exc, RuntimeError) and _ENV_FAULT_RE.search(str(exc)):
+        return False
+    return True
+
+
+def describe_load_error(exc):
+    """User-facing text for a non-repairable model load failure."""
+    msg = f"{type(exc).__name__}: {exc}".strip()
+    s = str(exc)
+    hint = None
+    if isinstance(exc, (ImportError, OSError)) or "DLL load failed" in s:
+        hint = ("AI 运行库加载失败：显卡驱动过旧、运行库文件被安全软件隔离或安装不完整。"
+                "请更新 NVIDIA 显卡驱动、将软件加入杀毒软件白名单，或重新安装软件")
+    elif "no kernel image" in s:
+        hint = "当前显卡架构不受此 PyTorch 版本支持"
+    elif "cuda" in s.lower() or "cudnn" in s.lower():
+        hint = "显卡运行环境异常，请更新 NVIDIA 显卡驱动后重试"
+    return f"{msg}（{hint}）" if hint else msg
 
 
 def model_version():
@@ -966,12 +1140,6 @@ def _cam_pytorch(pil_img):
     (cam_2d_normalized_0_1, score).
     """
     import torch
-    tensor = _transform(pil_img)
-    if hasattr(tensor, 'unsqueeze'):
-        tensor = tensor.unsqueeze(0)
-    else:
-        tensor = torch.from_numpy(__import__('numpy').asarray(tensor)).unsqueeze(0)
-    tensor = tensor.to(_device).detach().requires_grad_(True)
 
     store = {}
 
@@ -981,9 +1149,14 @@ def _cam_pytorch(pil_img):
     def bwd_hook(_m, _gi, go):
         store['grad'] = go[0]
 
-    h1 = _model.backbone.layer4.register_forward_hook(fwd_hook)
-    h2 = _model.backbone.layer4.register_full_backward_hook(bwd_hook)
-    try:
+    def _grad_cam():
+        # Rebuilt per call: the device may have changed after a CPU fallback.
+        tensor = _transform(pil_img)
+        if hasattr(tensor, 'unsqueeze'):
+            tensor = tensor.unsqueeze(0)
+        else:
+            tensor = torch.from_numpy(__import__('numpy').asarray(tensor)).unsqueeze(0)
+        tensor = _to_device(tensor).detach().requires_grad_(True)
         _model.backbone.zero_grad()
         score_raw = _model.backbone(tensor)
         score_raw.backward()
@@ -993,6 +1166,11 @@ def _cam_pytorch(pil_img):
         cam = torch.relu((w[:, None, None] * act[0]).sum(0))
         cam = (cam - cam.min()) / (cam.max() - cam.min() + 1e-8)
         return cam.cpu().numpy(), _denormalize_score(float(score_raw.item()))
+
+    h1 = _model.backbone.layer4.register_forward_hook(fwd_hook)
+    h2 = _model.backbone.layer4.register_full_backward_hook(bwd_hook)
+    try:
+        return _guarded_forward(_grad_cam, "grad-cam")
     finally:
         h1.remove()
         h2.remove()
@@ -1178,40 +1356,29 @@ def extract_deep_feature(pil_img):
                 return None
         else:
             import torch
-            tensor = _transform(pil_img).unsqueeze(0).to(_device)
-            with torch.no_grad():
-                # Try feature_head first, fallback to backbone avgpool
-                if hasattr(_model, 'feature_head'):
-                    feat = _model.feature_head(
-                        _model.backbone.avgpool(
-                            _model.backbone.layer4(
-                                _model.backbone.layer3(
-                                    _model.backbone.layer2(
-                                        _model.backbone.layer1(
-                                            _model.backbone.maxpool(
-                                                _model.backbone.relu(
-                                                    _model.backbone.bn1(
-                                                        _model.backbone.conv1(tensor)
-                                                    )
-                                                )
-                                            )
-                                        )
-                                    )
-                                )
-                            )
-                        ).flatten(1)
-                    ).cpu().numpy()[0]
-                else:
+
+            def _run():
+                tensor = _to_device(_transform(pil_img).unsqueeze(0))
+                with torch.no_grad():
+                    # Try feature_head first, fallback to backbone avgpool
+                    if hasattr(_model, 'feature_head'):
+                        bb = _model.backbone
+                        x = bb.maxpool(bb.relu(bb.bn1(bb.conv1(tensor))))
+                        x = bb.layer4(bb.layer3(bb.layer2(bb.layer1(x))))
+                        return _model.feature_head(bb.avgpool(x).flatten(1)).cpu().numpy()[0]
                     # Fallback: global avgpool of backbone
-                    x = _model.backbone.conv1(tensor)
-                    x = _model.backbone.bn1(x)
-                    x = _model.backbone.relu(x)
-                    x = _model.backbone.maxpool(x)
-                    x = _model.backbone.layer1(x)
-                    x = _model.backbone.layer2(x)
-                    x = _model.backbone.layer3(x)
-                    x = _model.backbone.layer4(x)
-                    feat = _model.backbone.avgpool(x).flatten(1).cpu().numpy()[0]
+                    b = _model.backbone
+                    x = b.conv1(tensor)
+                    x = b.bn1(x)
+                    x = b.relu(x)
+                    x = b.maxpool(x)
+                    x = b.layer1(x)
+                    x = b.layer2(x)
+                    x = b.layer3(x)
+                    x = b.layer4(x)
+                    return b.avgpool(x).flatten(1).cpu().numpy()[0]
+
+            feat = _guarded_forward(_run, "deep feature extraction")
             feat = torch.nn.functional.normalize(
                 torch.from_numpy(feat).unsqueeze(0), p=2, dim=1
             ).numpy()[0]
@@ -1257,12 +1424,16 @@ def extract_context_feature(pil_img):
             feat = l4.mean(axis=(2, 3))[0]  # layer4 global-avg-pool → (512,)
         else:
             import torch
-            tensor = _transform(pil_img).unsqueeze(0).to(_device)
-            b = _model.backbone if hasattr(_model, 'backbone') else _model
-            with torch.no_grad():
-                x = b.conv1(tensor); x = b.bn1(x); x = b.relu(x); x = b.maxpool(x)
-                x = b.layer1(x); x = b.layer2(x); x = b.layer3(x); x = b.layer4(x)
-                feat = b.avgpool(x).flatten(1).cpu().numpy()[0]  # (512,)
+
+            def _run():
+                tensor = _to_device(_transform(pil_img).unsqueeze(0))
+                b = _model.backbone if hasattr(_model, 'backbone') else _model
+                with torch.no_grad():
+                    x = b.conv1(tensor); x = b.bn1(x); x = b.relu(x); x = b.maxpool(x)
+                    x = b.layer1(x); x = b.layer2(x); x = b.layer3(x); x = b.layer4(x)
+                    return b.avgpool(x).flatten(1).cpu().numpy()[0]  # (512,)
+
+            feat = _guarded_forward(_run, "context feature extraction")
         n = float(_np.linalg.norm(feat)) or 1.0
         return (feat / n).astype('float32')
     except Exception as e:
@@ -1385,25 +1556,29 @@ def detect_eyes(image_path):
                 # ML classifier if available
                 if _eye_model is not None and _backend == 'pytorch' and hasattr(_eye_model, 'eye_head'):
                     import torch
-                    t = _transform(roi_pil).unsqueeze(0).to(_device)
-                    with torch.no_grad():
-                        logits = _eye_model.eye_head(
-                            torch.flatten(_eye_model.backbone.avgpool(
-                                _eye_model.backbone.layer4(
-                                    _eye_model.backbone.layer3(
-                                        _eye_model.backbone.layer2(
-                                            _eye_model.backbone.layer1(
-                                                _eye_model.backbone.maxpool(
-                                                    _eye_model.backbone.relu(
-                                                        _eye_model.backbone.bn1(
-                                                            _eye_model.backbone.conv1(t))))))))), 1))
-                        cls_idx = int(logits.argmax().item())
-                        states = ['open', 'closed', 'half_open', 'unknown']
-                        face['eyes'].append({
-                            'state': states[cls_idx] if cls_idx < len(states) else 'unknown',
-                            'openness': round(float(logits.softmax(-1)[0][0].item()), 3),
-                            'rect': [int(x1), int(y1), int(x2 - x1), int(y2 - y1)],
-                        })
+
+                    def _classify():
+                        t = _to_device(_transform(roi_pil).unsqueeze(0))
+                        with torch.no_grad():
+                            return _eye_model.eye_head(
+                                torch.flatten(_eye_model.backbone.avgpool(
+                                    _eye_model.backbone.layer4(
+                                        _eye_model.backbone.layer3(
+                                            _eye_model.backbone.layer2(
+                                                _eye_model.backbone.layer1(
+                                                    _eye_model.backbone.maxpool(
+                                                        _eye_model.backbone.relu(
+                                                            _eye_model.backbone.bn1(
+                                                                _eye_model.backbone.conv1(t))))))))), 1))
+
+                    logits = _guarded_forward(_classify, "eye-state classifier")
+                    cls_idx = int(logits.argmax().item())
+                    states = ['open', 'closed', 'half_open', 'unknown']
+                    face['eyes'].append({
+                        'state': states[cls_idx] if cls_idx < len(states) else 'unknown',
+                        'openness': round(float(logits.softmax(-1)[0][0].item()), 3),
+                        'rect': [int(x1), int(y1), int(x2 - x1), int(y2 - y1)],
+                    })
                 else:
                     # Heuristic: horizontal gradient proxy
                     gray_roi = _np.asarray(roi_pil.convert('L'), dtype=_np.float32)

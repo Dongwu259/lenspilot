@@ -928,6 +928,10 @@ const App = {
         case 'model_loaded':
           App.hideModelDownloadModal(true);
           if (typeof PhotoSelect !== 'undefined') PhotoSelect.handleEvent(eventName, data); break;
+        case 'model_fallback':
+          // GPU failed mid-session and the backend dropped to CPU — tell the
+          // user why scores keep coming but the device label changed.
+          if (typeof PhotoSelect !== 'undefined') PhotoSelect.handleEvent(eventName, data); break;
         case 'model_error':
           App.hideModelDownloadModal(false);
           if (typeof PhotoSelect !== 'undefined') PhotoSelect.handleEvent(eventName, data); break;
@@ -970,8 +974,34 @@ const App = {
     });
     window.api.onPythonStatus((status) => {
       if (status.ready) { this.backendReady = true; this.updateBackendStatus(true); this.loadConfig(); if (typeof PhotoSelect !== 'undefined' && !(typeof Onboarding !== 'undefined' && Onboarding.isOpen())) PhotoSelect.preloadModel(); if (typeof Agent !== 'undefined') { Agent.refreshApiKeyGate(); Agent.armAll(); } }
-      else if (status.running === false) { this.backendReady = false; this.updateBackendStatus(false); }
+      else if (status.running === false) {
+        this.backendReady = false; this.updateBackendStatus(false);
+        // Everything the backend had in memory (loaded model, watchers, FTP…)
+        // died with the process. Drop the renderer's cached "model loaded"
+        // flag so the next `ready` re-preloads it instead of letting the user
+        // hit "Model not loaded" on every score.
+        if (typeof PhotoSelect !== 'undefined') PhotoSelect.modelLoaded = false;
+        if (status.reason === 'startup_failed') this.showBackendProblem(t('backendStartFail', { msg: (status.error || '').split('\n')[0] }));
+        else if (status.reason === 'too_many_crashes') this.showBackendProblem(t('backendGiveUp'));
+        else if (status.reason === 'spawn_failed') this.showBackendProblem(t('backendStartFail', { msg: status.error || '' }));
+        else if (typeof status.exitCode === 'number') this.showBackendProblem(t('backendCrashed', { code: status.exitCode }));
+      }
     });
+  },
+  showBackendProblem(msg) {
+    // Non-blocking: a toast plus the status-bar tooltip (click = manual retry).
+    try { this.toast(msg, 'error'); } catch (_) {}
+    const txt = document.getElementById('backend-text');
+    if (txt) txt.title = msg;
+  },
+  async retryBackend() {
+    if (this.backendReady || this._retryingBackend || !window.api.restartBackend) return;
+    this._retryingBackend = true;
+    try {
+      await window.api.restartBackend();
+    } catch (e) {
+      this.showBackendProblem(e.message || String(e));
+    } finally { this._retryingBackend = false; }
   },
   updateBackendStatus(connected) {
     const dot = document.getElementById('backend-status'); const txt = document.getElementById('backend-text');

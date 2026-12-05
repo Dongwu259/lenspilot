@@ -33,6 +33,10 @@ window.I18N_DATA.en = {
       subActive: 'Active', subInactive: 'Inactive',  subStorage: 'Storage Used',   subPro: 'Pro',  
       // ── Backend ──
       backendOn: 'Connected', backendOff: 'Offline',
+      backendStartFail: 'Backend failed to start: {msg}', backendCrashed: 'Backend process exited (code {code}); restarting…',
+      backendGiveUp: 'Backend keeps crashing — auto-restart stopped. Click the status bar to retry',
+      backendRetryHint: 'Click to reconnect the backend', psGpuFallback: 'GPU inference unavailable — running on CPU (same results, slower)',
+      prefRecordFail: 'Failed to record the comparison: {msg}', prefInvalidFolder: 'No scored folder found — complete AI scoring on the photo-select page first',
       // ── Navigation ──
       dashHome: 'Home', dashCopy: 'Copy', dashAIScore: 'AI Score', dashFiles: 'Files',
       dashCloud: 'Cloud', dashAuto: 'Auto', dashAgent: 'AI Agent', dashPipeline: 'Digital Employee', dashSettings: 'Settings', dashTether: 'Tethered',

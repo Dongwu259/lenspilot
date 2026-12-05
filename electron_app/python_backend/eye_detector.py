@@ -94,15 +94,30 @@ def _ear(pts, idx):
     return (d(p[1], p[5]) + d(p[2], p[4])) / horiz
 
 
+def _imread_unicode(path):
+    """cv2.imread for any path. OpenCV opens files with a narrow fopen, so on
+    Windows it silently returns None for every path outside the ANSI code page
+    — a Chinese folder or user name made eye detection "find no face"."""
+    import numpy as np
+    import cv2
+    try:
+        buf = np.fromfile(path, dtype=np.uint8)
+    except OSError:
+        return None
+    if buf.size == 0:
+        return None
+    return cv2.imdecode(buf, cv2.IMREAD_COLOR)
+
+
 def eye_open_score(bgr_or_path):
     """Return eye_open ∈ [0,1] (1=wide open, 0=closed), or None if no reliable
-    face. Accepts a BGR numpy image (cv2) or a file path. Never raises."""
+    face. Accepts a BGR numpy array (cv2) or a file path. Never raises."""
     if not _ensure_loaded():
         return None
     try:
         import cv2
         if isinstance(bgr_or_path, str):
-            bgr = cv2.imread(bgr_or_path)
+            bgr = _imread_unicode(bgr_or_path)
         else:
             bgr = bgr_or_path
         if bgr is None:

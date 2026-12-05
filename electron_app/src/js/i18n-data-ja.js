@@ -33,6 +33,10 @@ window.I18N_DATA.ja = {
       subActive: '契約中', subInactive: '未契約',  subStorage: '使用量',   subPro: 'プロ版',  
       // ── バックエンド ──
       backendOn: '接続済', backendOff: '切断',
+      backendStartFail: 'バックエンドの起動に失敗しました: {msg}', backendCrashed: 'バックエンドが終了しました（コード {code}）。再起動中…',
+      backendGiveUp: 'バックエンドが繰り返し異常終了したため自動再起動を停止しました。ステータスバーをクリックして再試行',
+      backendRetryHint: 'クリックしてバックエンドに再接続', psGpuFallback: 'GPU 推論が利用できないため CPU で実行します（結果は同じ、速度は低下）',
+      prefRecordFail: '比較結果の記録に失敗しました: {msg}', prefInvalidFolder: '採点済みフォルダが見つかりません。先に「AI 選択」ページで採点してください',
       // ── ナビゲーション ──
       dashHome: 'ホーム', dashCopy: 'コピー', dashAIScore: 'AI評価', dashFiles: 'ファイル',
       dashCloud: 'クラウド', dashAuto: '自動', dashAgent: 'AI助手', dashPipeline: 'デジタル従業員', dashSettings: '設定', dashTether: 'テザー撮影',

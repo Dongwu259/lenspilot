@@ -148,7 +148,7 @@
     <button id="workbench-chip" class="workbench-chip hidden" data-i18n-title="wbChipTip" title="工作台：当前照片集与选择">
       <i class="ph ph-stack"></i> <span id="workbench-chip-text">工作台 0</span>
     </button>
-    <div class="nav-status">
+    <div class="nav-status" id="nav-status" style="cursor:pointer" data-i18n-title="backendRetryHint" title="点击重新连接后端" onclick="App.retryBackend()">
       <span id="backend-status" class="status-dot disconnected"></span>
       <span id="backend-text">断开</span>
     </div>
@@ -2257,6 +2257,26 @@
       const TARGET = 30;
       let state = { current: null, comparisons: 0, animating: false, folder: '' };
 
+      // Formats Chromium cannot decode itself: local-image:// returns the raw
+      // bytes, so RAW/HEIC must go through a backend-generated JPEG thumbnail.
+      const RAW_LIKE = new Set(['heic','heif','arw','srf','sr2','arq','cr2','cr3','crw','nef','nrw',
+        'raf','rw2','orf','ori','pef','ptx','raw','rwl','rwz','dng','srw','x3f','gpr','iiq','cap',
+        'eip','3fr','fff','mef','mos','mrw','mdc','erf','dcr','kdc','k25','dcs','dc2','bay','cs1','sti']);
+      const thumbUrl = (p) => 'local-image://x/?p=' + encodeURIComponent(p);
+
+      function showSrc(side, p) {
+        const img = document.getElementById('pref-img-'+side);
+        const ext = String(p.filename || p.path || '').split('.').pop().toLowerCase();
+        const original = p.path || '';
+        const fallback = (RAW_LIKE.has(ext) && p.thumb) ? p.thumb : '';   // forced for RAW/HEIC
+        delete img.dataset.fb;
+        img.onerror = () => {
+          // original undecodable on this machine (missing codec, RAW, …) → thumbnail
+          if (p.thumb && !img.dataset.fb) { img.dataset.fb = '1'; img.src = thumbUrl(p.thumb); }
+        };
+        img.src = thumbUrl(fallback || original);
+      }
+
       async function ipc(cmd, params) {
         return window.api.sendCommand(cmd, params || {});
       }
@@ -2270,12 +2290,15 @@
           if (result.error) {
             document.getElementById('pref-empty').style.display = '';
             document.getElementById('pref-compare').style.display = 'none';
+            const hint = document.querySelector('#pref-empty p');
+            if (hint) hint.textContent = result.error === 'invalid_folder'
+              ? t('prefInvalidFolder') : (result.hint || t('prefNeedScoreHintFull'));
             return;
           }
           state.current = result;
           ['a','b'].forEach(side => {
             const p = result['photo_'+side];
-            document.getElementById('pref-img-'+side).src = 'local-image://x/?p=' + encodeURIComponent(p.path);
+            showSrc(side, p);
             document.getElementById('pref-name-'+side).textContent = p.filename||'';
             const sc = document.getElementById('pref-score-'+side);
             sc.textContent = (p.score||0).toFixed(1);
@@ -2294,9 +2317,15 @@
           document.getElementById('pref-card-'+(winner==='a'?'b':'a')).classList.add('loser');
         }
         try {
-          await ipc('record_comparison', { photo_a: state.current.photo_a.path, photo_b: state.current.photo_b.path, winner });
+          // The backend reports failures as {error} inside a successful IPC
+          // reply — check it, or a failed record silently inflates the count.
+          const res = await ipc('record_comparison', { photo_a: state.current.photo_a.path, photo_b: state.current.photo_b.path, winner });
+          if (res && res.error) throw new Error(res.error);
           state.comparisons++;
-        } catch(e) { console.error(e); }
+        } catch(e) {
+          console.error(e);
+          if (typeof App !== 'undefined' && App.toast) App.toast(t('prefRecordFail', { msg: e.message || e }), 'error');
+        }
         updateStats();
         state.animating = false;
         setTimeout(loadPair, winner==='draw' ? 300 : 600);

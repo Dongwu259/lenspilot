@@ -263,6 +263,11 @@ const PhotoSelect = {
     try {
       const result = await window.api.sendCommand('load_model', { model_dir: '', backend });
       this.addLog(t('psModelLoadOk', { name: result.model_name, device: result.device }), 'success');
+      if (result.fallback_reason) {
+        // GPU build on a machine whose accelerator failed the load self-test
+        this.addLog(`${t('psGpuFallback')} — ${result.fallback_reason}`, 'warn');
+        App.toast(t('psGpuFallback'), 'warning');
+      }
       this.modelLoaded = true;
       document.getElementById('model-status-text').textContent = result.model_name || 'ResNet-18';
       document.getElementById('model-device-text').textContent = result.device || 'CPU';
@@ -651,6 +656,13 @@ const PhotoSelect = {
         document.getElementById('model-status-text').textContent = t('fbLoadFail');
         document.getElementById('model-device-text').textContent = data.error;
         this.addLog(t('psModelError', { msg: data.error }), 'error');
+        break;
+
+      case 'model_fallback':
+        // Accelerator failed at inference time; backend already switched to CPU.
+        document.getElementById('model-device-text').textContent = 'CPU';
+        this.addLog(`${t('psGpuFallback')} — ${data.reason || ''}`, 'warn');
+        App.toast(t('psGpuFallback'), 'warning');
         break;
 
       case 'export_progress':

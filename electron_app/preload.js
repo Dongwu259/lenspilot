@@ -22,6 +22,9 @@ contextBridge.exposeInMainWorld('api', {
     return () => ipcRenderer.removeListener('python-status', handler);
   },
 
+  // Manual backend restart (status bar) after a startup failure / crash loop
+  restartBackend: () => ipcRenderer.invoke('restart-backend'),
+
   // ── Native Dialogs ──
   selectFolder: () => ipcRenderer.invoke('select-folder'),
 

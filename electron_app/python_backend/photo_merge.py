@@ -124,7 +124,17 @@ def handle_merge_panorama(params):
                          f"（请确认照片有 20%+ 重叠且同一机位横移）"}
     stem = os.path.splitext(os.path.basename(paths[0]))[0]
     out_path = _unique_path(dest_dir, stem + "_pano", ".jpg")
-    cv2.imwrite(out_path, pano, [cv2.IMWRITE_JPEG_QUALITY, 95])
+    # Not cv2.imwrite: OpenCV writes through a narrow fopen and fails (returns
+    # False, no exception, no file) for any path outside the ANSI code page —
+    # i.e. most Chinese folder names — while this handler reported success.
+    ok, buf = cv2.imencode(".jpg", pano, [cv2.IMWRITE_JPEG_QUALITY, 95])
+    if not ok:
+        return {"error": "全景编码失败"}
+    try:
+        with open(out_path, "wb") as f:
+            f.write(buf.tobytes())
+    except OSError as e:
+        return {"error": f"全景写入失败: {e}"}
     send_log(f"panorama stitched: {len(images)} -> {out_path}", "info")
     h, w = pano.shape[:2]
     return {"ok": True, "path": out_path, "count": len(images), "width": w, "height": h}

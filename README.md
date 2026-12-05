@@ -82,7 +82,21 @@ python smoke_test/test_batch_export.py          # 批量导出回归
 python smoke_test/test_editor_presets.py        # 预设 CRUD / edits 清洗
 python smoke_test/test_grade_edits.py           # HSL/分级/暗角/颗粒 生效链路
 python smoke_test/test_digital_employee.py      # 数字员工管线（脱离 Electron）
+python smoke_test/test_command_consistency.py   # 前端命令 ⊆ IPC 白名单 ⊆ 后端注册
+python smoke_test/test_backend_resilience.py    # 跨设备健壮性：无 USERNAME 兜底 / GPU→CPU 回退 / 加载失败分类 / 中文路径 / 下载截断
+node smoke_test/test_python_service.js          # Electron↔Python 进程管理：环境变量白名单 / 中文往返 / 重启（不需要 Electron）
+electron_app/node_modules/electron/dist/electron.exe smoke_test/test_renderer.js   # 渲染层接线：后端掉线提示与自动重载 / 校准页 RAW 显示（IPC 全打桩）
 node smoke_test/_check_i18n_keys.js             # i18n key 三语齐（electron_app/ 下运行）
+```
+
+GPU 版打包会裁剪 CUDA DLL 以缩小安装包。裁剪的正确性标准是**显卡推理结果与 CPU 一致**，
+而不是「能跑不报错」——后者曾放行过一套把评分算错的引擎库。`build-win-gpu.bat` 在裁剪后
+自动执行数值对账；改动 `electron_app/trim-cuda-dlls.py` 的清单后必须手动重跑：
+
+```bash
+cd electron_app
+python test-dll-trim.py            # 逐个 DLL + 整份清单，GPU vs CPU 四种推理形态对账
+python test-dll-trim.py --quick    # 只测将随包发布的清单（需 NVIDIA 显卡）
 ```
 
 `smoke_test/` 下每个 `test_*.py` 都是独立可运行的集成测试（文件头部有覆盖范围说明），

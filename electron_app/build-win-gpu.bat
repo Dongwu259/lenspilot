@@ -31,10 +31,14 @@ python -m PyInstaller --onedir --noconfirm --collect-all=torch --collect-all=tor
 cd ..
 
 echo.
-echo [3/5] Stripping dev files + trimming CUDA DLLs (safe, tested for ResNet inference)...
+echo [3/5] Stripping dev files + trimming CUDA DLLs (GPU output parity-checked against CPU)...
 python clean-after-pyinstaller.py
 python trim-cuda-dlls.py
 if errorlevel 1 echo ERROR: DLL trim failed & exit /b 1
+rem Numeric gate: the trimmed GPU runtime MUST score the same as CPU. A run/no-run
+rem check once accepted an engine set that produced wrong (plausible-looking) scores.
+python test-dll-trim.py --quick
+if errorlevel 1 echo ERROR: trimmed GPU output differs from CPU - do NOT ship this build. See trim-cuda-dlls.py & exit /b 1
 
 echo.
 echo [4/5] Building Electron app (dir target -^> win-unpacked)...
@@ -111,15 +115,15 @@ if exist "C:\Program Files (x86)\Inno Setup 6\iscc.exe" (
 
 echo.
 echo ==========================================
-echo Done! GPU installer (trimmed, ~752 MB):
+echo Done! GPU installer (trimmed, ~1.0 GB):
 echo ==========================================
 dir "..\package\LensPilot-Win-GPU-Setup-0.9.0.exe"
 echo.
 echo Savings breakdown:
-echo   - Removed 14 CUDA DLLs (cusparse, cufft, cusolver, cudnn_adv, nvrtc,
-echo     cublasLt, curand, nvperf_host, nvToolsExt, caffe2_nvrtc,
-echo     cudnn_engines_precompiled)
-echo   - Kept cudnn_engines_runtime_compiled (27MB) as lightweight alternative
+echo   - Removed 13 CUDA DLLs (cusparse, cufft, cusolver, cudnn_adv, nvrtc,
+echo     cublasLt, curand, nvperf_host, nvToolsExt, caffe2_nvrtc)
+echo   - KEPT cudnn_engines_precompiled (459MB): without it convolutions run but
+echo     compute wrong scores (verified against CPU by test-dll-trim.py)
 echo   - Kept cupti64 (4MB) which is a dependency of shm.dll
-echo   - Total lib: 4.0GB -^> 1.43GB
-echo   - Installer: 1.99GB -^> ~780MB (61%% reduction)
+echo   - Total lib: 4.0GB -^> 1.9GB
+echo   - Installer: 1.99GB -^> ~1.0GB

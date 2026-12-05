@@ -14,6 +14,29 @@ import signal
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
+
+def _ensure_username_env():
+    """Guarantee a username env var before torch/torchvision can be imported.
+
+    torchvision's import chain reaches torch._inductor, which calls
+    getpass.getuser() at import time. On Windows that raises
+    "No username set in the environment" when USERNAME / USER / LOGNAME are
+    all absent — a launcher that passes a restricted env (Electron's safeEnv
+    used to drop USERNAME) therefore made the whole PyTorch (GPU) backend
+    unloadable. Derive one from the profile dir so the import can never fail
+    for this reason, whatever launched us.
+    """
+    if any(os.environ.get(k) for k in ("USERNAME", "USER", "LOGNAME")):
+        return
+    home = os.environ.get("USERPROFILE") or os.environ.get("HOME") or ""
+    name = os.path.basename(home.rstrip("\\/")) if home else ""
+    if not name or name in (".", ".."):
+        name = "lenspilot"
+    os.environ["USERNAME"] = name
+
+
+_ensure_username_env()
+
 # ── Global state ──
 _thread_pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix='ipc-handler')
 _cleanup_done = False
@@ -99,13 +122,30 @@ def _on_os_signal(signum, frame):
 
 
 def send_response(msg_id, result=None, error=None):
-    """Send a response for a specific command id."""
+    """Send a response for a specific command id.
+
+    error may be an exception object or a string; it is formatted here so an
+    exception with an empty message still produces a non-empty error string
+    (an empty one used to be sent as a successful `{"result": {}}`).
+    """
     resp = {"id": msg_id}
-    if error:
-        resp["error"] = str(error)
+    err_text = _format_error(error)
+    if err_text:
+        resp["error"] = err_text
     else:
         resp["result"] = result or {}
     _write(resp)
+
+
+def _format_error(error):
+    if error is None:
+        return ""
+    if isinstance(error, BaseException):
+        msg = str(error).strip()
+        name = type(error).__name__
+        # ModuleNotFoundError / OSError etc. carry the useful detail in the type
+        return f"{name}: {msg}" if msg else name
+    return str(error).strip()
 
 
 def send_event(event_name, data=None, noblock=False):
@@ -219,9 +259,12 @@ def _run_handler(msg_id, handler, params):
     try:
         result = handler(params)
         send_response(msg_id, result=result if isinstance(result, dict) else {"value": result})
-    except Exception as e:
+    except BaseException as e:
+        # BaseException on purpose: a handler that raises SystemExit /
+        # KeyboardInterrupt inside a pool thread must still answer, or the
+        # renderer waits out the full command timeout for nothing.
         traceback.print_exc(file=sys.stderr)
-        send_response(msg_id, error=str(e))
+        send_response(msg_id, error=e)
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -484,24 +527,42 @@ if __name__ == "__main__":
     # packaged resources dir — read-only in installs and NOT writable under
     # MSIX (WindowsApps dirs are not write-virtualized), which used to crash
     # the backend at startup.
-    try:
-        CRASH_DIR = os.path.join(_get_config_dir(), 'crash_logs')
-        os.makedirs(CRASH_DIR, exist_ok=True)
-    except Exception:
-        CRASH_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'crash_logs')
-        os.makedirs(CRASH_DIR, exist_ok=True)
+    # Nothing here may raise: if no candidate dir is writable (full disk,
+    # read-only profile) we keep running with crash files disabled — the
+    # traceback still goes to stderr — instead of crash-looping at startup.
+    CRASH_DIR = None
+    for _cand in (os.path.join(_get_config_dir(), 'crash_logs'),
+                  os.path.join(os.path.dirname(os.path.abspath(__file__)), 'crash_logs')):
+        try:
+            os.makedirs(_cand, exist_ok=True)
+            _probe = os.path.join(_cand, '.write_test')
+            with open(_probe, 'w'):
+                pass
+            os.remove(_probe)
+            CRASH_DIR = _cand
+            break
+        except Exception:
+            continue
+    if CRASH_DIR is None:
+        print('[service] no writable crash-log dir; crash files disabled', file=sys.stderr)
 
     def _crash_handler(exc_type, exc_value, exc_tb):
         tb_lines = traceback.format_exception(exc_type, exc_value, exc_tb)
-        crash_file = os.path.join(CRASH_DIR, f'crash_{int(time.time())}.log')
-        with open(crash_file, 'w', encoding='utf-8') as f:
-            f.write(f'Time: {time.strftime("%Y-%m-%d %H:%M:%S")}\n')
-            f.write(f'Type: {exc_type.__name__}\n')
-            f.write(f'Message: {str(exc_value)}\n')
-            f.write('Traceback:\n')
-            f.write(''.join(tb_lines))
-        # Also print to stderr so Electron can capture it
-        print(f'[CRASH] Log written to {crash_file}', file=sys.stderr)
+        if CRASH_DIR:
+            try:
+                crash_file = os.path.join(CRASH_DIR, f'crash_{int(time.time())}.log')
+                with open(crash_file, 'w', encoding='utf-8') as f:
+                    f.write(f'Time: {time.strftime("%Y-%m-%d %H:%M:%S")}\n')
+                    f.write(f'Type: {exc_type.__name__}\n')
+                    f.write(f'Message: {exc_value}\n')
+                    f.write('Traceback:\n')
+                    f.write(''.join(tb_lines))
+                # Also print to stderr so Electron can capture it
+                print(f'[CRASH] Log written to {crash_file}', file=sys.stderr)
+            except Exception:
+                print('[CRASH] (could not write crash file)\n' + ''.join(tb_lines), file=sys.stderr)
+        else:
+            print('[CRASH]\n' + ''.join(tb_lines), file=sys.stderr)
         sys.__excepthook__(exc_type, exc_value, exc_tb)
 
     sys.excepthook = _crash_handler
@@ -509,19 +570,28 @@ if __name__ == "__main__":
     # IPC: read crash logs
     def handle_get_crash_logs(params):
         logs = []
-        if os.path.isdir(CRASH_DIR):
+        if CRASH_DIR and os.path.isdir(CRASH_DIR):
             for f in sorted(os.listdir(CRASH_DIR), reverse=True)[:5]:
                 path = os.path.join(CRASH_DIR, f)
-                with open(path, 'r', encoding='utf-8') as fh:
-                    logs.append({'file': f, 'content': fh.read()[:2000]})
+                if not f.startswith('crash_'):
+                    continue
+                try:
+                    with open(path, 'r', encoding='utf-8', errors='replace') as fh:
+                        logs.append({'file': f, 'content': fh.read()[:2000]})
+                except OSError:
+                    pass
         return {'logs': logs}
     register_handler('get_crash_logs', handle_get_crash_logs)
 
     # IPC: clear crash logs
     def handle_clear_crash_logs(params):
-        if os.path.isdir(CRASH_DIR):
+        if CRASH_DIR and os.path.isdir(CRASH_DIR):
             for f in os.listdir(CRASH_DIR):
-                os.remove(os.path.join(CRASH_DIR, f))
+                if f.startswith('crash_'):
+                    try:
+                        os.remove(os.path.join(CRASH_DIR, f))
+                    except OSError:
+                        pass
         return {'ok': True}
     register_handler('clear_crash_logs', handle_clear_crash_logs)
 

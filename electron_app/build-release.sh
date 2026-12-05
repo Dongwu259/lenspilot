@@ -4,7 +4,7 @@
 # =============================================================================
 # 用法:
 #   bash build-release.sh cpu     # ONNX 轻量版 (~173 MB)
-#   bash build-release.sh gpu     # PyTorch CUDA 版 (~752 MB)
+#   bash build-release.sh gpu     # PyTorch CUDA 版 (~1.0 GB)
 #
 # 流程: clean → PyInstaller → trim → asar → brand → InnoSetup
 # =============================================================================
