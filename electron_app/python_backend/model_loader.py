@@ -88,13 +88,13 @@ def refresh_search_paths():
 
 # ── Model download ──
 MODEL_DOWNLOAD_URLS = (
-    # 主源：官方服务器（官网流量成本可控，模型文件已单独白名单放行）
-    'https://studio.dwphoto.top/downloads',
-    # 镜像回退：ModelScope（官方源不可达时自动切换；GPU pth 尚未镜像）
+    # 新版本主源：ModelScope（免费 CDN，官网不再承担新版本模型分发）
     'https://modelscope.cn/models/dwphoto/lenspilot-auto-tone/resolve/master',
+    # 兜底：官方服务器。老版本（硬编码官网地址）仍从此处下载，端点保持开放
+    'https://studio.dwphoto.top/downloads',
 )
 # 兼容旧引用
-MODEL_DOWNLOAD_URL = MODEL_DOWNLOAD_URLS[0]
+MODEL_DOWNLOAD_URL = MODEL_DOWNLOAD_URLS[-1]
 MODEL_FILES = {
     'best_model.onnx': 'AI 模型 (ONNX 图结构, CPU)',
     'best_model.onnx.data': 'AI 模型 (ONNX 权重数据, CPU)',
@@ -380,7 +380,6 @@ def download_model_files(force=False, backend=None):
         if os.path.exists(local) and not force:
             continue
 
-        url = f'{MODEL_DOWNLOAD_URL}/{filename}'
         from service import send_event
         send_event('model_download_start', {'file': filename, 'desc': desc})
         # 主源失败时自动切换 ModelScope 镜像；换源时丢弃 .tmp——不同源的续传
