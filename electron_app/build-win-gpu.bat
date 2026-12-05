@@ -51,11 +51,9 @@ node scripts\asar-fresh.js
 if errorlevel 1 (
     echo Building with electron-builder...
     call npm run build
-    if errorlevel 1 (
-        echo electron-builder failed, trying manual asar pack...
-        call scripts\build-manual.bat
-        if errorlevel 1 exit /b 1
-    )
+    rem No manual fallback: scripts\build-manual.bat never existed in this
+    rem repository, so a failure here used to end in "is not recognized".
+    if errorlevel 1 echo ERROR: electron-builder failed & exit /b 1
 ) else (
     echo app.asar up to date - syncing python_backend only...
     if exist "..\package\win-unpacked\resources\python_backend\service" (
@@ -119,7 +117,7 @@ if exist "C:\Program Files (x86)\Inno Setup 6\iscc.exe" (
 
 echo.
 echo ==========================================
-echo Done! GPU installer (trimmed, ~1.0 GB):
+echo Done! GPU installer (trimmed, ~1.7 GB):
 echo ==========================================
 dir "..\package\LensPilot-Win-GPU-Setup-0.9.1.exe"
 echo.
@@ -130,4 +128,4 @@ echo   - KEPT cudnn_engines_precompiled (459MB): without it convolutions run but
 echo     compute wrong scores (verified against CPU by test-dll-trim.py)
 echo   - Kept cupti64 (4MB) which is a dependency of shm.dll
 echo   - Total lib: 4.0GB -^> 1.9GB
-echo   - Installer: 1.99GB -^> ~1.0GB
+echo   - Installer: 1.49GB (0.9.0, without the precompiled engines) -^> ~1.7GB

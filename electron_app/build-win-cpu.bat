@@ -58,11 +58,9 @@ node scripts\asar-fresh.js
 if errorlevel 1 (
     echo Building with electron-builder...
     call npm run build
-    if errorlevel 1 (
-        echo electron-builder failed, trying manual asar pack...
-        call scripts\build-manual.bat
-        if errorlevel 1 exit /b 1
-    )
+    rem No manual fallback: scripts\build-manual.bat never existed in this
+    rem repository, so a failure here used to end in "is not recognized".
+    if errorlevel 1 echo ERROR: electron-builder failed & exit /b 1
 ) else (
     echo app.asar up to date - syncing python_backend only...
     if exist "..\package\win-unpacked\resources\python_backend\service" (
@@ -126,6 +124,6 @@ if exist "C:\Program Files (x86)\Inno Setup 6\iscc.exe" (
 
 echo.
 echo ==========================================
-echo Done! CPU installer (ONNX, ~173 MB):
+echo Done! CPU installer (ONNX, ~345 MB):
 echo ==========================================
 dir "..\package\LensPilot-Win-CPU-Setup-0.9.1.exe"
