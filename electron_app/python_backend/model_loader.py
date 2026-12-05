@@ -87,7 +87,14 @@ def refresh_search_paths():
     return MODEL_SEARCH_PATHS
 
 # ── Model download ──
-MODEL_DOWNLOAD_URL = 'https://studio.dwphoto.top/downloads'
+MODEL_DOWNLOAD_URLS = (
+    # 主源：官方服务器（官网流量成本可控，模型文件已单独白名单放行）
+    'https://studio.dwphoto.top/downloads',
+    # 镜像回退：ModelScope（官方源不可达时自动切换；GPU pth 尚未镜像）
+    'https://modelscope.cn/models/dwphoto/lenspilot-auto-tone/resolve/master',
+)
+# 兼容旧引用
+MODEL_DOWNLOAD_URL = MODEL_DOWNLOAD_URLS[0]
 MODEL_FILES = {
     'best_model.onnx': 'AI 模型 (ONNX 图结构, CPU)',
     'best_model.onnx.data': 'AI 模型 (ONNX 权重数据, CPU)',
@@ -376,7 +383,27 @@ def download_model_files(force=False, backend=None):
         url = f'{MODEL_DOWNLOAD_URL}/{filename}'
         from service import send_event
         send_event('model_download_start', {'file': filename, 'desc': desc})
-        if _download_one_file(url, local, filename, desc):
+        # 主源失败时自动切换 ModelScope 镜像；换源时丢弃 .tmp——不同源的续传
+        # 字节流不做内容校验，混源续传可能在 fail-open 的 sha 策略下混入坏数据
+        ok = False
+        source_errors = []
+        for base in MODEL_DOWNLOAD_URLS:
+            url = f'{base}/{filename}'
+            try:
+                if _download_one_file(url, local, filename, desc):
+                    ok = True
+                    break
+            except Exception as mirror_err:
+                source_errors.append(f'{base.split("//")[1].split("/")[0]}: {mirror_err}')
+                tmp_path = local + '.tmp'
+                if os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+        if not ok and source_errors:
+            raise RuntimeError('所有模型下载源均失败 | ' + ' | '.join(source_errors))
+        if ok:
             downloaded = True
 
     # Re-scan search paths now that the download dir exists, so load_model
