@@ -58,7 +58,9 @@ async function live(url, sha) {
   check(last && last.loaded === last.total, `进度以「已下载 = 总大小」收尾（${(r.size / 1048576).toFixed(0)} MB，${secs.toFixed(0)}s，${(r.size / 1048576 / secs).toFixed(1)} MB/s）`);
   check(fileSha256(r.path) === sha.toLowerCase(), '从磁盘重新读取的 SHA-256 与发布值一致');
   check(path.basename(r.path) === decodeURIComponent(new URL(url).pathname.split('/').pop()), `落盘文件名取自 URL：${path.basename(r.path)}`);
-  fs.rm(r.path, { force: true });
+  // sync on purpose: the process exits right after, an async rm leaves GBs in temp
+  fs.rmSync(r.path, { force: true });
+  check(!fs.existsSync(r.path), '校验后删除测试下载的安装包');
 }
 
 app.whenReady().then(async () => {
