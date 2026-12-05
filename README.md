@@ -85,8 +85,9 @@ python smoke_test/test_digital_employee.py      # 数字员工管线（脱离 El
 python smoke_test/test_command_consistency.py   # 前端命令 ⊆ IPC 白名单 ⊆ 后端注册
 python smoke_test/test_backend_resilience.py    # 跨设备健壮性：无 USERNAME 兜底 / GPU→CPU 回退 / 加载失败分类 / 中文路径 / 下载截断 / 旧版评分缓存失效
 node smoke_test/test_python_service.js          # Electron↔Python 进程管理：环境变量白名单 / 中文往返 / 重启（不需要 Electron）
-python smoke_test/test_update_csp.py            # 应用内更新源的主机必须在两条 CSP 的 connect-src 里（两条策略取交集）
-electron_app/node_modules/electron/dist/electron.exe smoke_test/test_renderer.js   # 渲染层接线：后端掉线提示与自动重载 / 校准页 RAW 显示（IPC 全打桩）
+python smoke_test/test_update_channel.py         # 应用内更新链路静态一致性：下载器白名单 / 页面不走 base64 / 主进程模块进打包清单 / 两条 CSP
+electron_app/node_modules/electron/dist/electron.exe smoke_test/test_update_download.js   # 更新包的主进程下载器：跳转 / 截断 / 校验不符 / 超时 / 并发 / >402MB 大文件
+electron_app/node_modules/electron/dist/electron.exe smoke_test/test_renderer.js   # 渲染层接线：后端掉线提示与自动重载 / 校准页 RAW 显示 / 应用内更新（IPC 全打桩）
 node smoke_test/_check_i18n_keys.js             # i18n key 三语齐（electron_app/ 下运行）
 ```
 

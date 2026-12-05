@@ -198,88 +198,29 @@ const App = {
       return;
     }
 
-    // Pre-check: HEAD request to get file size and server reachability
-    let totalSize = 0;
+    const expectedSha = platformSha.trim().toLowerCase();
+
+    // 下载在主进程完成：流式落盘、边下边算 SHA-256，校验通过才返回路径。
+    // 不能像以前那样在页面里 fetch → Blob → base64 走 IPC：那条路对超过
+    // 约 400MB 的安装包不报错但写出空文件（V8 单字符串上限），GPU 版因此
+    // 从来更新不了；而且页面 CSP 也不允许直接连 GitHub。
+    this.setStatus(t('appUpdDlStart', { size: '' }), 'info');
+    const modelHint = modelChanged ? t('appUpdModelInc') : t('appUpdModelExc');
+    bar.innerHTML = `<span>${t('appUpdDlBar', { model: modelHint })}</span>`;
+    let sizeShown = 0;
+    const offProgress = window.api.onUpdateDownloadProgress(({ loaded, total }) => {
+      if (!total) return;
+      if (sizeShown !== total) {
+        sizeShown = total;
+        bar.innerHTML = `<span>${t('appUpdDlBarSize', { size: `(${(total / 1e6).toFixed(0)} MB)`, model: modelHint })}</span>`;
+      }
+      const pct = Math.round(loaded / total * 100);
+      this.setStatus(t('appUpdDlPct', { pct, loaded: (loaded / 1e6).toFixed(0), total: (total / 1e6).toFixed(0) }), 'info');
+    });
+    let tempPath;
     try {
-      const headResp = await fetch(url, { method: 'HEAD' });
-      if (!headResp.ok) throw new Error(`服务器返回 ${headResp.status}`);
-      totalSize = parseInt(headResp.headers.get('content-length') || '0');
-      const sizeText = totalSize ? `(${(totalSize / 1e6).toFixed(0)} MB)` : '';
-      this.setStatus(t('appUpdDlStart', { size: sizeText }), 'info');
-      bar.innerHTML = `<span>${t('appUpdDlBarSize', { size: sizeText, model: modelChanged ? t('appUpdModelInc') : t('appUpdModelExc') })}</span>`;
-    } catch (e) {
-      // HEAD failed — try GET anyway, server might not support HEAD
-      this.setStatus(t('updateDownloading'), 'info');
-      bar.innerHTML = `<span>${t('appUpdDlBar', { model: modelChanged ? t('appUpdModelInc') : t('appUpdModelExc') })}</span>`;
-    }
-
-    try {
-      const resp = await fetch(url);
-      if (!resp.ok) throw new Error(t('appErrDlHttp', { status: resp.status }));
-
-      const total = parseInt(resp.headers.get('content-length') || totalSize || '0');
-      const reader = resp.body.getReader();
-      const chunks = [];
-      let loaded = 0;
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        loaded += value.length;
-        if (total) {
-          const pct = Math.round(loaded / total * 100);
-          this.setStatus(t('appUpdDlPct', { pct, loaded: (loaded/1e6).toFixed(0), total: (total/1e6).toFixed(0) }), 'info');
-        }
-      }
-
-      // Pick the checksum matching the chosen platform (Mac/Win/Linux, CPU/GPU).
-      const blob = new Blob(chunks);
-      let expectedSha = '';
-      if (isGPU) {
-        expectedSha = isMac ? (remote.desktopSha256MacGPU || remote.desktopSha256GPU || '')
-          : (isLinux ? (remote.desktopSha256LinuxGPU || remote.desktopSha256GPU || '')
-                     : (remote.desktopSha256GPU || ''));
-      } else {
-        expectedSha = isMac ? (remote.desktopSha256Mac || remote.desktopSha256 || '')
-          : (isLinux ? (remote.desktopSha256Linux || remote.desktopSha256 || '')
-                     : (remote.desktopSha256 || ''));
-      }
-      expectedSha = expectedSha.trim().toLowerCase();
-      if (!expectedSha) {
-        throw new Error(t('appErrNoChecksum'));
-      }
-      try {
-          const buf = await blob.arrayBuffer();
-          const digest = await crypto.subtle.digest('SHA-256', buf);
-          const actual = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
-          if (actual !== expectedSha) {
-            throw new Error(t('appErrChecksum'));
-          }
-        } catch (e) {
-          this.setStatus(t('appUpdVerifyFail'), 'error');
-          this.toast(t('appUpdVerifyRejected', { msg: e.message }), 'error');
-          return;
-        }
-
-      // Convert blob to base64 via FileReader (handles chunking internally, safe for large files)
-      const base64 = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const dataUrl = reader.result;
-          const comma = dataUrl.indexOf(',');
-          resolve(dataUrl.substring(comma + 1));
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-      });
-
-      // Save to temp directory via IPC (auto-update flow)
-      this.setStatus(t('appUpdSaving'), 'info');
-      const defaultExt = isMac ? '.dmg' : '.exe';
-      const defaultFilename = `LensPilot-v${remote.version}${defaultExt}`;
-      const filename = remote.filename || (isMac ? (remote.macFilename || defaultFilename) : defaultFilename);
-      const tempPath = await window.api.saveTempFile(base64, filename);
+      ({ path: tempPath } = await window.api.downloadUpdate({ url, sha256: expectedSha }));
+      offProgress();
 
       // Store model version if included in this update
       if (modelChanged && remote.modelVersion) {
@@ -310,6 +251,7 @@ const App = {
       this.toast(t('appUpdReadyToast', { version: remote.version }), 'success');
       this.addHistory(t('appHistUpdate'), `v${remote.version}`);
     } catch (e) {
+      offProgress();
       this.setStatus(t('appUpdDlFail'), 'error');
       bar.innerHTML = `
         <span>${t('appUpdDlFailMsg', { msg: e.message })}</span>

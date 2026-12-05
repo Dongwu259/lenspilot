@@ -12,6 +12,7 @@ files:
   - main.js
   - preload.js
   - python_service.js
+  - update_downloader.js
   - src/**/*
   - "!src/**/*.bak"
   - "!src/**/*.bak*"

@@ -76,8 +76,9 @@ rem 逐个复制（一条 copy 带多个源文件时行为不可靠，曾导致 
 copy /y main.js "%ASTAGE%\" >nul
 copy /y preload.js "%ASTAGE%\" >nul
 copy /y python_service.js "%ASTAGE%\" >nul
+copy /y update_downloader.js "%ASTAGE%\" >nul
 copy /y package.json "%ASTAGE%\" >nul
-for %%f in (main.js preload.js python_service.js package.json) do (
+for %%f in (main.js preload.js python_service.js update_downloader.js package.json) do (
     if not exist "%ASTAGE%\%%f" ( echo ERROR: staging missing %%f & exit /b 1 )
 )
 robocopy src "%ASTAGE%\src" /E /XF "*.bak" "*.bak*" "*-bak*" /NFL /NDL /NJH /NJS >nul

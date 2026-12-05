@@ -52,8 +52,14 @@ contextBridge.exposeInMainWorld('api', {
   getRuntimeEnv: () => ipcRenderer.invoke('get-runtime-env'),
   showItemInFolder: (path) => ipcRenderer.invoke('show-item-in-folder', path),
 
-  // Auto-update: save downloaded installer to temp & launch
-  saveTempFile: (data, filename) => ipcRenderer.invoke('save-temp-file', { data, filename }),
+  // Auto-update: the installer is downloaded in the main process (streamed to
+  // temp, SHA-256 verified) — { url, sha256 } → { path, size }
+  downloadUpdate: (params) => ipcRenderer.invoke('download-update', params),
+  onUpdateDownloadProgress: (callback) => {
+    const handler = (_, progress) => callback(progress);
+    ipcRenderer.on('update-download-progress', handler);
+    return () => ipcRenderer.removeListener('update-download-progress', handler);
+  },
   installAndQuit: (filePath) => ipcRenderer.invoke('install-and-quit', filePath),
 
   // ── Agent conversation history export/import ──

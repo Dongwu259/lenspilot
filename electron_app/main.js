@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const { execFile } = require('child_process');
 const { PythonService } = require('./python_service');
+const { createUpdateDownloader } = require('./update_downloader');
 
 // ── Allowed URL schemes for shell.openExternal ──
 const ALLOWED_URL_SCHEMES = new Set(['https:', 'http:']);
@@ -265,18 +266,26 @@ ipcMain.handle('show-item-in-folder', async (_, filePath) => {
   shell.showItemInFolder(filePath);
 });
 
-// Save binary data to temp directory — used by auto-update to stage installer
-ipcMain.handle('save-temp-file', async (_, { data, filename }) => {
-  // Sanitize filename to prevent path traversal (e.g. ../../../etc/passwd)
-  const safeName = path.basename(filename || 'download.bin');
-  if (!safeName || safeName === '.' || safeName === '..') {
-    throw new Error('Invalid filename');
-  }
-  const dest = path.join(os.tmpdir(), safeName);
-  // Reject payloads over 2GB to prevent disk exhaustion
-  if (data && data.length > 2.8 * 1024 * 1024 * 1024) throw new Error('File too large');
-  fs.writeFileSync(dest, Buffer.from(data, 'base64'));
-  return dest;
+// In-app update: stream the installer to <temp>/lenspilot-update and verify
+// SHA-256 before the renderer gets a path for install-and-quit. The download
+// runs here, not in the page — see update_downloader.js for why (size cap of
+// the old base64 path, CSP, memory).
+const updateDownloader = createUpdateDownloader();
+ipcMain.handle('download-update', async (event, params) => {
+  // 商店版禁止 exe 自更新（与 install-and-quit 一致）：更新走 Microsoft Store
+  if (IS_MSIX) throw new Error('Microsoft Store 版不支持 exe 自更新，请通过 Store 更新');
+  const p = params || {};
+  return updateDownloader.download({
+    url: p.url,
+    sha256: p.sha256,
+    onProgress: (progress) => {
+      try {
+        if (event.sender && !event.sender.isDestroyed()) {
+          event.sender.send('update-download-progress', progress);
+        }
+      } catch (_) { /* window closed mid-download */ }
+    },
+  });
 });
 
 // 校验安装包的 Authenticode 签名（仅 Windows）。fail-closed：
@@ -306,7 +315,7 @@ function verifyAuthenticodeSignature(filePath) {
 }
 
 // Launch downloaded installer and quit app. Only allows execution of files
-// within the OS temp directory (where save-temp-file writes installers).
+// within the OS temp directory (where download-update writes installers).
 ipcMain.handle('install-and-quit', async (_, filePath) => {
   if (!filePath || typeof filePath !== 'string') throw new Error('Invalid path');
   const resolved = path.resolve(filePath);
@@ -745,10 +754,9 @@ app.whenReady().then(async () => {
           "style-src 'self' 'unsafe-inline'; " +
           "img-src 'self' local-image: https://studio.dwphoto.top data: blob:; " +
           "font-src 'self' data:; " +
-          // github.com / *.githubusercontent.com: the in-app updater fetches the
-          // installer from GitHub Releases in the renderer (version.json
-          // desktopUpdateUrl). Keep in sync with the meta CSP in index.html.
-          "connect-src 'self' https://studio.dwphoto.top https://github.com https://*.githubusercontent.com; " +
+          // The in-app updater downloads in the main process (update_downloader.js),
+          // so the page itself only ever talks to the studio server.
+          "connect-src 'self' https://studio.dwphoto.top; " +
           "media-src 'self'; " +
           "frame-src 'none';"
         ],

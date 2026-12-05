@@ -11,6 +11,7 @@
  *   4. 审美偏好校准：RAW/HEIC 用后端缩略图显示（原图 Chromium 解不了），
  *      record_comparison 返回 {error} 时不再计为成功
  *   5. 状态栏点击可手动重连后端
+ *   6. 应用内更新：安装包由主进程下载（URL/校验值选择、进度、安装按钮、失败原因）
  *
  * 用法（需要已 npm install）：
  *   node_modules/electron/dist/electron.exe smoke_test/test_renderer.js
@@ -54,9 +55,22 @@ const RESP = {
     elo_rated: 0, feature_samples: 0, feedback_keeps: 0, feedback_rejects: 0 },
 };
 for (const ch of ['select-folder', 'select-save', 'open-folder', 'show-message', 'show-input', 'open-url',
-  'show-item-in-folder', 'save-temp-file', 'install-and-quit', 'agent-export-history', 'agent-import-history']) {
+  'show-item-in-folder', 'agent-export-history', 'agent-import-history']) {
   ipcMain.handle(ch, () => null);
 }
+// 应用内更新：下载在主进程完成，这里打桩它的返回（路径）与进度事件
+const dlCalls = [], installs = [];
+let dlReply = { path: 'C:\Temp\lenspilot-update\LensPilot-Setup-9.9.9.exe' };
+ipcMain.handle('download-update', (e, params) => {
+  dlCalls.push(params);
+  if (dlReply && dlReply.reject) throw new Error(dlReply.reject);
+  e.sender.send('update-download-progress', { loaded: 100e6, total: 200e6 });   // 50%
+  return new Promise((resolve) => setTimeout(() => {                        // 稍后才下完
+    e.sender.send('update-download-progress', { loaded: 200e6, total: 200e6 });
+    resolve({ path: dlReply.path, size: 200e6 });
+  }, 400));
+});
+ipcMain.handle('install-and-quit', (_e, p) => { installs.push(p); return true; });
 ipcMain.handle('select-files', () => []);
 ipcMain.handle('get-version', () => '0.0.0-test');
 ipcMain.handle('get-runtime-env', () => ({ isMsix: false }));
@@ -161,6 +175,43 @@ app.whenReady().then(async () => {
     await js("PrefCompare.choose('b')");
     await sleep(300);
     check(await js("PrefCompare.state.comparisons === 1"), 'record_comparison 返回 {error} → 不计为成功');
+
+    section('应用内更新：安装包在主进程下载');
+    const updateBar = "document.getElementById('update-bar')";
+    await js("localStorage.setItem('model_type', 'pytorch')");
+    const downloading = js("App.downloadUpdate({ version: '9.9.9', modelChanged: false,"
+      + " desktopUpdateUrlGPU: 'https://github.com/acme/app/releases/latest/download/LensPilot-Win-GPU-Setup-9.9.9.exe',"
+      + " desktopUpdateUrl: 'https://studio.dwphoto.top/downloads/LensPilot-Win-CPU-Setup-9.9.9.exe',"
+      + " desktopSha256GPU: 'ABCD'.repeat(16), desktopSha256: '0011'.repeat(16) })");
+    check(await until(`${updateBar}.textContent.includes('200 MB') && document.getElementById('status-bar').textContent.includes('50%')`),
+      '下载中：更新条显示总大小，状态栏显示进度');
+    await downloading;
+    check(dlCalls.length === 1 && dlCalls[0].url.endsWith('/LensPilot-Win-GPU-Setup-9.9.9.exe')
+      && dlCalls[0].sha256 === 'abcd'.repeat(16), 'GPU 用户：GPU 包地址 + 小写校验值交给 download-update');
+    check(await js("!!document.getElementById('btn-install-update')"), '下载完成 → 更新条出现「安装」');
+    await js("document.getElementById('btn-install-update').click()");
+    check(installs.length === 1 && installs[0] === 'C:\Temp\lenspilot-update\LensPilot-Setup-9.9.9.exe',
+      '点「安装」→ install-and-quit 收到主进程返回的路径');
+
+    dlReply = { reject: 'SHA-256 校验失败：下载的文件与发布值不一致，已丢弃' };
+    await js("App.downloadUpdate({ version: '9.9.9', modelChanged: false,"
+      + " desktopUpdateUrlGPU: 'https://github.com/acme/app/releases/latest/download/LensPilot-Win-GPU-Setup-9.9.9.exe',"
+      + " desktopSha256GPU: 'ABCD'.repeat(16) })");
+    check(await js(`!!document.getElementById('btn-retry-update') && ${updateBar}.textContent.includes('SHA-256 校验失败')`),
+      '下载/校验失败 → 更新条显示原因和「重试」');
+
+    dlReply = { path: 'C:\Temp\lenspilot-update\LensPilot-Win-CPU-Setup-9.9.9.exe' };
+    await js("localStorage.setItem('model_type', 'onnx')");
+    await js("App.downloadUpdate({ version: '9.9.9', modelChanged: false,"
+      + " desktopUpdateUrlGPU: 'https://github.com/acme/app/releases/latest/download/LensPilot-Win-GPU-Setup-9.9.9.exe',"
+      + " desktopUpdateUrl: 'https://studio.dwphoto.top/downloads/LensPilot-Win-CPU-Setup-9.9.9.exe',"
+      + " desktopSha256GPU: 'ABCD'.repeat(16), desktopSha256: '0011'.repeat(16) })");
+    check(dlCalls.length === 3 && dlCalls[2].url.endsWith('/LensPilot-Win-CPU-Setup-9.9.9.exe')
+      && dlCalls[2].sha256 === '0011'.repeat(16), 'CPU 用户：CPU 包地址 + 对应校验值');
+    const appSrc = fs.readFileSync(path.join(APP, 'src', 'js', 'app.js'), 'utf8');
+    check(!appSrc.includes('readAsDataURL') && !appSrc.includes('saveTempFile'),
+      '页面不再把安装包读成 base64 走 IPC（>402MB 会静默写出空文件）');
+    await js(`${updateBar}.classList.remove('show')`);
 
     section('控制台错误');
     const uncaught = CONSOLE.filter((m) => /Uncaught|is not defined|is not a function/.test(m));
