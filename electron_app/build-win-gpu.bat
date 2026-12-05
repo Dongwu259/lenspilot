@@ -1,6 +1,6 @@
 @echo off
 echo ==========================================
-echo Building: Windows CUDA GPU Version (v0.9.0, trimmed)
+echo Building: Windows CUDA GPU Version (v0.9.1, trimmed)
 echo ==========================================
 
 cd /d %~dp0
@@ -42,24 +42,28 @@ if errorlevel 1 echo ERROR: trimmed GPU output differs from CPU - do NOT ship th
 
 echo.
 echo [4/5] Building Electron app (dir target -^> win-unpacked)...
-rem Skip electron-builder if win-unpacked exists with current app.asar
-if exist "..\package\win-unpacked\LensPilot.exe" (
-    echo win-unpacked exists, updating python_backend only...
-    if exist "..\package\win-unpacked\resources\python_backend\service" (
-        rmdir /s /q "..\package\win-unpacked\resources\python_backend\service"
-    )
-    xcopy /e /i /y "build-resources\python_backend\service" "..\package\win-unpacked\resources\python_backend\service"
-    if not exist "..\package\win-unpacked\resources\python_backend\service" (
-        mkdir "..\package\win-unpacked\resources\python_backend\service"
-        xcopy /e /i /y "build-resources\python_backend\service" "..\package\win-unpacked\resources\python_backend\service"
-    )
-) else (
+rem Reuse win-unpacked only when its app.asar is NEWER than every app source
+rem file (scripts\asar-fresh.js). The old "does win-unpacked exist" check
+rem reused a stale app.asar next to a freshly built backend - and
+rem python_service.js lives in the asar, so a backend-side fix could silently
+rem never reach the installer.
+node scripts\asar-fresh.js
+if errorlevel 1 (
     echo Building with electron-builder...
     call npm run build
     if errorlevel 1 (
         echo electron-builder failed, trying manual asar pack...
         call scripts\build-manual.bat
         if errorlevel 1 exit /b 1
+    )
+) else (
+    echo app.asar up to date - syncing python_backend only...
+    if exist "..\package\win-unpacked\resources\python_backend\service" (
+        rmdir /s /q "..\package\win-unpacked\resources\python_backend\service"
+    )
+    xcopy /e /i /y "build-resources\python_backend\service" "..\package\win-unpacked\resources\python_backend\service"
+    if not exist "..\package\win-unpacked\resources\python_backend\service\service.exe" (
+        echo ERROR: service.exe missing after backend sync & exit /b 1
     )
 )
 
@@ -117,7 +121,7 @@ echo.
 echo ==========================================
 echo Done! GPU installer (trimmed, ~1.0 GB):
 echo ==========================================
-dir "..\package\LensPilot-Win-GPU-Setup-0.9.0.exe"
+dir "..\package\LensPilot-Win-GPU-Setup-0.9.1.exe"
 echo.
 echo Savings breakdown:
 echo   - Removed 13 CUDA DLLs (cusparse, cufft, cusolver, cudnn_adv, nvrtc,

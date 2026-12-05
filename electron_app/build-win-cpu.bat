@@ -1,6 +1,6 @@
 @echo off
 echo ==========================================
-echo Building: Windows CPU Lightweight Version (v0.9.0, trimmed)
+echo Building: Windows CPU Lightweight Version (v0.9.1, trimmed)
 echo ==========================================
 
 cd /d %~dp0
@@ -49,24 +49,28 @@ if errorlevel 1 echo WARNING: cleanup step failed
 
 echo.
 echo [5/5] Building Electron app (dir target -^> win-unpacked)...
-rem Skip electron-builder if win-unpacked exists with current app.asar
-if exist "..\package\win-unpacked\LensPilot.exe" (
-    echo win-unpacked exists, updating python_backend only...
-    if exist "..\package\win-unpacked\resources\python_backend\service" (
-        rmdir /s /q "..\package\win-unpacked\resources\python_backend\service"
-    )
-    xcopy /e /i /y "build-resources\python_backend\service" "..\package\win-unpacked\resources\python_backend\service"
-    if not exist "..\package\win-unpacked\resources\python_backend\service" (
-        mkdir "..\package\win-unpacked\resources\python_backend\service"
-        xcopy /e /i /y "build-resources\python_backend\service" "..\package\win-unpacked\resources\python_backend\service"
-    )
-) else (
+rem Reuse win-unpacked only when its app.asar is NEWER than every app source
+rem file (scripts\asar-fresh.js). The old "does win-unpacked exist" check
+rem reused a stale app.asar next to a freshly built backend - and
+rem python_service.js lives in the asar, so a backend-side fix could silently
+rem never reach the installer.
+node scripts\asar-fresh.js
+if errorlevel 1 (
     echo Building with electron-builder...
     call npm run build
     if errorlevel 1 (
         echo electron-builder failed, trying manual asar pack...
         call scripts\build-manual.bat
         if errorlevel 1 exit /b 1
+    )
+) else (
+    echo app.asar up to date - syncing python_backend only...
+    if exist "..\package\win-unpacked\resources\python_backend\service" (
+        rmdir /s /q "..\package\win-unpacked\resources\python_backend\service"
+    )
+    xcopy /e /i /y "build-resources\python_backend\service" "..\package\win-unpacked\resources\python_backend\service"
+    if not exist "..\package\win-unpacked\resources\python_backend\service\service.exe" (
+        echo ERROR: service.exe missing after backend sync & exit /b 1
     )
 )
 
@@ -124,4 +128,4 @@ echo.
 echo ==========================================
 echo Done! CPU installer (ONNX, ~173 MB):
 echo ==========================================
-dir "..\package\LensPilot-Win-CPU-Setup-0.9.0.exe"
+dir "..\package\LensPilot-Win-CPU-Setup-0.9.1.exe"

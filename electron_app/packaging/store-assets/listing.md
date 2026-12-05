@@ -1,4 +1,4 @@
-# Microsoft Store 上架材料 — LensPilot v0.9.0
+# Microsoft Store 上架材料 — LensPilot v0.9.1
 
 > Partner Center 提交流程见文末「操作清单」。素材：`store-logo-300x300.png`、
 > `hero-1920x1080-zh/en.png`、`../msix/Assets/`（包内磁贴图标）。截图见「截图清单」。
@@ -57,7 +57,7 @@ LensPilot 把摄影师从拷卡到交付的完整流程装进一个桌面应用�
 · 联机拍摄首次使用时需按软件内指引安装相机驱动（Windows 会弹出管理员确认）
 · 云端功能需登录免费账号，可完全跳过
 
-**更新说明（v0.9.0 首发版本）**：
+**更新说明（v0.9.1 首发版本）**：
 首个 Microsoft Store 版本：AI 选片、AI 修图、专业编辑器、数字员工、客户交付全功能开放。开源版移除了所有功能限制，云端存储为可选订阅。
 
 **关键词（7 个，每个 ≤30 字符）**：
@@ -120,7 +120,7 @@ LensPilot puts the whole photographer workflow — import, AI culling, AI retouc
 · Tethered shooting needs a camera driver install on first use (Windows UAC prompt)
 · Cloud features need a free account and can be skipped entirely
 
-**What's new (v0.9.0)**:
+**What's new (v0.9.1)**:
 First Microsoft Store release: AI culling, AI retouching, pro editor, digital employee and client delivery, all unlocked. The open-source edition has no feature gates; cloud storage is an optional subscription.
 
 **Keywords**: photography / AI culling / RAW editor / photo grading / retouching / batch edit / tethering
@@ -135,7 +135,7 @@ First Microsoft Store release: AI culling, AI retouching, pro editor, digital em
 2. **保留应用名称**：Partner Center → 应用和服务 → 新建应用 → 保留名称 `LensPilot`（显示名可用 "LensPilot - AI 摄影师工作流"）。
 3. **取回应用标识**：应用标识页复制 **Package/Identity/Name** 与 **Publisher**（形如 `CN=XXXX…`），填入 `electron_app/packaging/msix/appx-identity.json`。
 4. **重新打包**：`cd electron_app && build-win-store.bat`（未签名包即为商店上传包；不要对商店包自签名）。
-5. **提交包**：提交 → 软件包 → 上传 `package\LensPilot_0.9.0.0_x64.msix`。
+5. **提交包**：提交 → 软件包 → 上传 `package\LensPilot_0.9.1.0_x64.msix`。
 6. **商店一览（Store listing）**：按上文 zh-CN / en-US 填写；上传 store-logo-300x300.png、hero-1920x1080、截图（≥1 张）。
 7. **属性**：类别=照片和视频；声明：应用含第三方开源代码（GPL-3.0，源码链接 GitHub）；可访问性声明按默认；系统要求勾选 Windows 10+ 桌面版。
 8. **年龄分级问卷**：全部"否"（无暴力/赌博/成人内容/在线交互），预期 3+。
