@@ -321,6 +321,32 @@ def set_manual(path, model_version, keep):
         send_log(f"score_cache set_manual failed: {e}", "error")
 
 
+def retire_key(old_mv, new_mv):
+    """Drop every row cached under `old_mv` — a backend revision whose scores
+    turned out wrong — and move the user's manual keep/reject flags to
+    `new_mv` as stub rows, so the photos are re-scored with the flags kept.
+    Returns (flags moved, scores dropped)."""
+    try:
+        conn = _connect()
+        cur = conn.execute(
+            """INSERT INTO scores (path, model_version, mtime, size, score,
+                                   width, height, is_raw, thumb_path, manual_keep, scored_at)
+               SELECT path, ?, 0, 0, NULL, NULL, NULL, 0, NULL, manual_keep, scored_at
+               FROM scores WHERE model_version=? AND manual_keep != 0
+               ON CONFLICT(path, model_version) DO NOTHING""",
+            (new_mv, old_mv),
+        )
+        moved = cur.rowcount
+        cur = conn.execute("DELETE FROM scores WHERE model_version=?", (old_mv,))
+        dropped = cur.rowcount
+        conn.commit()
+        _release(conn)
+        return moved, dropped
+    except Exception as e:
+        send_log(f"score_cache retire_key failed: {e}", "error")
+        return 0, 0
+
+
 def get_all():
     """Return all cached entries with manual_keep != 0 (feedback signals)."""
     try:

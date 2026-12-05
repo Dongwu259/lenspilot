@@ -35,7 +35,7 @@ window.I18N_DATA.ja = {
       backendOn: '接続済', backendOff: '切断',
       backendStartFail: 'バックエンドの起動に失敗しました: {msg}', backendCrashed: 'バックエンドが終了しました（コード {code}）。再起動中…',
       backendGiveUp: 'バックエンドが繰り返し異常終了したため自動再起動を停止しました。ステータスバーをクリックして再試行',
-      backendRetryHint: 'クリックしてバックエンドに再接続', psGpuFallback: 'GPU 推論が利用できないため CPU で実行します（結果は同じ、速度は低下）',
+      backendRetryHint: 'クリックしてバックエンドに再接続', psGpuFallback: 'GPU 推論が利用できないため CPU で実行します（結果は同じ、速度は低下）', psScoresRetired: '旧エンジンのスコアキャッシュを無効化しました（{n} 枚）。再度評価してください',
       prefRecordFail: '比較結果の記録に失敗しました: {msg}', prefInvalidFolder: '採点済みフォルダが見つかりません。先に「AI 選択」ページで採点してください',
       // ── ナビゲーション ──
       dashHome: 'ホーム', dashCopy: 'コピー', dashAIScore: 'AI評価', dashFiles: 'ファイル',

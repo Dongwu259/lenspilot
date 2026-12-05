@@ -53,6 +53,13 @@ _img_size = 224
 # to exist on disk — fixing cache cross-talk when both onnx+pth are present.
 _model_file_path = None
 _model_file_size = 0
+# Cache-key revision of the PyTorch backend. Builds <= 0.9.0 shipped a cuDNN
+# set that ran convolutions on runtime-compiled engines with wrong numerics:
+# the GPU scores looked plausible but did not match CPU (and mis-ranked), and
+# they were cached under `pytorch_<file>_<size>`. Bump whenever a shipped
+# PyTorch backend computes different numbers, so old cached scores, heatmaps
+# and dedup features are re-computed instead of served.
+_PYTORCH_KEY_REVISION = 2
 
 # Model search paths
 _here = os.path.dirname(os.path.abspath(__file__))
@@ -994,12 +1001,29 @@ def model_version():
     best_model.pth are present, switching backends used to keep returning the
     onnx key (because it scanned the filesystem), so the two backends' scores
     and heatmaps shared one cache key. Now each backend yields a distinct key:
-    e.g. `onnx_best_model.onnx_<size>` vs `pytorch_best_model.pth_<size>`.
+    e.g. `onnx_best_model.onnx_<size>` vs `pytorch-v2_best_model.pth_<size>`.
+
+    The PyTorch key carries _PYTORCH_KEY_REVISION: scores cached by builds
+    <= 0.9.0 (`pytorch_<file>_<size>`) were computed on GPU with a trimmed
+    cuDNN engine set and are wrong, so that key is never served again (see
+    legacy_model_versions()).
     """
     global _backend, _model_file_path, _model_file_size
     if _model_file_path:
-        return f"{_backend}_{os.path.basename(_model_file_path)}_{_model_file_size}"
+        name = os.path.basename(_model_file_path)
+        if _backend == 'pytorch':
+            return f"pytorch-v{_PYTORCH_KEY_REVISION}_{name}_{_model_file_size}"
+        return f"{_backend}_{name}_{_model_file_size}"
     return f"{_backend or 'unknown'}_0"
+
+
+def legacy_model_versions():
+    """Cache keys earlier builds used for the *loaded* file whose cached
+    scores must not be served. photo_scorer retires them once the model is
+    loaded (score_cache.retire_key)."""
+    if _backend == 'pytorch' and _model_file_path:
+        return [f"pytorch_{os.path.basename(_model_file_path)}_{_model_file_size}"]
+    return []
 
 
 def _thumbs_dir():

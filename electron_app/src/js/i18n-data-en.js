@@ -35,7 +35,7 @@ window.I18N_DATA.en = {
       backendOn: 'Connected', backendOff: 'Offline',
       backendStartFail: 'Backend failed to start: {msg}', backendCrashed: 'Backend process exited (code {code}); restarting…',
       backendGiveUp: 'Backend keeps crashing — auto-restart stopped. Click the status bar to retry',
-      backendRetryHint: 'Click to reconnect the backend', psGpuFallback: 'GPU inference unavailable — running on CPU (same results, slower)',
+      backendRetryHint: 'Click to reconnect the backend', psGpuFallback: 'GPU inference unavailable — running on CPU (same results, slower)', psScoresRetired: 'Scores cached by the previous engine were dropped ({n} photos) — please score again',
       prefRecordFail: 'Failed to record the comparison: {msg}', prefInvalidFolder: 'No scored folder found — complete AI scoring on the photo-select page first',
       // ── Navigation ──
       dashHome: 'Home', dashCopy: 'Copy', dashAIScore: 'AI Score', dashFiles: 'Files',

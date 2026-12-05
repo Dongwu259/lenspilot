@@ -83,7 +83,7 @@ python smoke_test/test_editor_presets.py        # 预设 CRUD / edits 清洗
 python smoke_test/test_grade_edits.py           # HSL/分级/暗角/颗粒 生效链路
 python smoke_test/test_digital_employee.py      # 数字员工管线（脱离 Electron）
 python smoke_test/test_command_consistency.py   # 前端命令 ⊆ IPC 白名单 ⊆ 后端注册
-python smoke_test/test_backend_resilience.py    # 跨设备健壮性：无 USERNAME 兜底 / GPU→CPU 回退 / 加载失败分类 / 中文路径 / 下载截断
+python smoke_test/test_backend_resilience.py    # 跨设备健壮性：无 USERNAME 兜底 / GPU→CPU 回退 / 加载失败分类 / 中文路径 / 下载截断 / 旧版评分缓存失效
 node smoke_test/test_python_service.js          # Electron↔Python 进程管理：环境变量白名单 / 中文往返 / 重启（不需要 Electron）
 electron_app/node_modules/electron/dist/electron.exe smoke_test/test_renderer.js   # 渲染层接线：后端掉线提示与自动重载 / 校准页 RAW 显示（IPC 全打桩）
 node smoke_test/_check_i18n_keys.js             # i18n key 三语齐（electron_app/ 下运行）

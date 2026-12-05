@@ -23,11 +23,15 @@ from model_loader import (
     compute_blur_score, extract_deep_feature, extract_context_feature, detect_eyes, load_eye_model,
     preprocess_image, infer_batch, get_backend_info,
     gpu_fallback_reason, is_repairable_load_error, describe_load_error,
+    legacy_model_versions,
 )
 import score_cache
 
 # ── Global state ──
 _model_loaded = False
+# Scores dropped from an earlier backend revision's cache key by the latest
+# load (_retire_legacy_scores); reported once with that load's result.
+_last_retired_scores = 0
 _model_lock = threading.Lock()
 # 两条评分链各用独立取消标志：一条链开始评分不会清掉另一条链的取消
 _score_cancel = threading.Event()        # handle_score_photos（整文件夹评分）
@@ -112,6 +116,23 @@ def _capture_feedback(path, label, source, model_score=None, category="", overri
     except Exception:
         pass
 
+
+
+def _retire_legacy_scores():
+    """Drop scores cached under the key of an earlier backend revision (the
+    <= 0.9.0 PyTorch build computed wrong GPU scores, see
+    model_loader._PYTORCH_KEY_REVISION). Manual keep/reject flags survive as
+    stub rows; returns how many scores were dropped."""
+    dropped = 0
+    try:
+        for old in legacy_model_versions():
+            moved, n = score_cache.retire_key(old, model_version())
+            dropped += n
+            if n:
+                send_log(f"旧版评分引擎的 {n} 条缓存评分已失效（手动标记已保留），请重新评分", "warn")
+    except Exception as e:
+        send_log(f"旧缓存清理失败: {e}", "warn")
+    return dropped
 
 
 # ── Directory listing cache (#106) ──
@@ -301,12 +322,13 @@ def _do_load_model(model_dir, backend=None):
 
 
 def _report_model_loaded(model, device, backend, config):
-    global _model_loaded
+    global _model_loaded, _last_retired_scores
     model_name = config.get("model", {}).get("name", "resnet18") if config else "resnet18"
     img_size = config.get("data", {}).get("img_size", 224) if config else 224
     device_name = str(device).upper() if isinstance(device, str) else (
         "GPU" if str(device) == "cuda" else "MPS" if str(device) == "mps" else "CPU")
     _model_loaded = True
+    _last_retired_scores = _retire_legacy_scores()
     send_event("model_loaded", {
         "model_name": f"{model_name} ({backend})",
         "device": device_name,
@@ -330,6 +352,10 @@ def _model_result(model, device, backend, config):
     reason = gpu_fallback_reason()
     if reason and backend == "pytorch":
         out["fallback_reason"] = reason
+    # Scores cached by an earlier backend revision were just dropped: tell the
+    # renderer, so a folder that suddenly reads "not scored" is explained.
+    if _last_retired_scores:
+        out["retired_scores"] = _last_retired_scores
     return out
 
 

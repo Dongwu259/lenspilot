@@ -268,6 +268,12 @@ const PhotoSelect = {
         this.addLog(`${t('psGpuFallback')} — ${result.fallback_reason}`, 'warn');
         App.toast(t('psGpuFallback'), 'warning');
       }
+      if (result.retired_scores > 0) {
+        // Scores cached by the <= 0.9.0 GPU engine were wrong and have been dropped
+        const msg = t('psScoresRetired', { n: result.retired_scores });
+        this.addLog(msg, 'warn');
+        App.toast(msg, 'warning');
+      }
       this.modelLoaded = true;
       document.getElementById('model-status-text').textContent = result.model_name || 'ResNet-18';
       document.getElementById('model-device-text').textContent = result.device || 'CPU';

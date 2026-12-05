@@ -35,7 +35,7 @@ window.I18N_DATA.zh = {
       backendOn: '已连接', backendOff: '断开',
       backendStartFail: '后端启动失败：{msg}', backendCrashed: '后端进程已退出（代码 {code}），正在自动重启…',
       backendGiveUp: '后端连续崩溃，已停止自动重启。点击状态栏可重试',
-      backendRetryHint: '点击重新连接后端', psGpuFallback: 'GPU 推理不可用，已回退 CPU 推理（结果一致，速度较慢）',
+      backendRetryHint: '点击重新连接后端', psGpuFallback: 'GPU 推理不可用，已回退 CPU 推理（结果一致，速度较慢）', psScoresRetired: '旧版评分引擎的缓存评分已失效（{n} 张），请重新评分',
       prefRecordFail: '记录比较结果失败：{msg}', prefInvalidFolder: '未找到已评分的照片文件夹，请先在「AI 选片」页完成评分',
       // ── 导航 ──
       dashHome: '首页', dashCopy: '拷卡', dashAIScore: 'AI选片', dashFiles: '文件',

@@ -13,6 +13,7 @@ test_backend_resilience.py — 后端跨设备健壮性回归（脱离 Electron�
                                 不能每张图都判失败，要落到 CPU 并说明原因
   5. OpenCV 中文路径         —— cv2.imread/imwrite 在中文目录下静默失败
   6. 下载截断检测            —— 连接提前关闭时不得把残缺文件当成下载完成
+  7. 旧版评分缓存失效        —— 0.9.0 GPU 版算错的分缓存在旧键下，升级后不能继续命中
 
 用法：python smoke_test/test_backend_resilience.py
 需要 GPU 的用例在无 CUDA/MPS 的机器上自动跳过。
@@ -319,6 +320,88 @@ try:
           "截断下载：判为失败并重试，不留下残缺文件")
 finally:
     _srv.shutdown()
+    shutil.rmtree(_work, ignore_errors=True)
+
+# ── 7. 旧版评分缓存失效 ──
+section("7. 旧版 GPU 评分缓存失效")
+import contextlib
+import sqlite3
+
+import score_cache
+import photo_scorer
+
+# 0.9.0 GPU 版用裁坏的 cuDNN 算出的分，缓存在 `pytorch_<file>_<size>` 键下；
+# 照片没变 → mtime/size 校验通过 → 升级后仍会原样命中。新键带修订号，旧键在加载后被退役。
+_work = tempfile.mkdtemp(prefix="aps_retire_")
+_tmp_db = os.path.join(_work, "scores.db")
+
+
+def _tmp_connect():
+    c = sqlite3.connect(_tmp_db, timeout=10)
+    c.execute("PRAGMA journal_mode=WAL")
+    return c
+
+
+def _tmp_release(c):
+    try:
+        c.close()
+    except Exception:
+        pass
+
+
+_real_connect, _real_release = score_cache._connect, score_cache._release
+score_cache._connect, score_cache._release = _tmp_connect, _tmp_release
+try:
+    score_cache._init()
+    _pth = os.path.join(_work, "best_model.pth")
+    with open(_pth, "wb") as f:
+        f.write(b"x" * 1000)
+    _a, _b = os.path.join(_work, "a.jpg"), os.path.join(_work, "b.jpg")
+    for _p in (_a, _b):
+        with open(_p, "wb") as f:
+            f.write(b"jpeg")
+    _mtime, _size = int(os.stat(_a).st_mtime), os.stat(_a).st_size
+    _legacy = "pytorch_best_model.pth_1000"          # 0.9.0 的键
+    _onnx = "onnx_best_model.onnx_12345"
+    # 模拟升级前的缓存：GPU 算错的分（a 带手动「保留」）+ ONNX 的正常分
+    score_cache.put(_a, _legacy, _mtime, _size, 9.9, 1, 1, False, "")
+    score_cache.set_manual(_a, _legacy, 1)
+    score_cache.put(_b, _legacy, _mtime, _size, 0.2, 1, 1, False, "")
+    score_cache.put(_a, _onnx, _mtime, _size, 4.5, 1, 1, False, "")
+    check(score_cache.get(_a, _legacy, _mtime, _size)["score"] == 9.9,
+          "（对照组）旧键下的错分，照片没变就会被原样命中")
+
+    _saved = (ml._backend, ml._model_file_path, ml._model_file_size)
+    try:
+        ml._backend, ml._model_file_path, ml._model_file_size = "pytorch", _pth, 1000
+        _new = ml.model_version()
+        check(_new != _legacy and ml.legacy_model_versions() == [_legacy],
+              "PyTorch 缓存键带修订号，并能给出对应的旧键")
+        # 真实接线：模型加载完成的汇报里做退役，并把数量带回给界面
+        with contextlib.redirect_stdout(io.StringIO()):
+            photo_scorer._report_model_loaded(None, "cpu", "pytorch", None)
+            _res = photo_scorer._model_result(None, "cpu", "pytorch", None)
+        check(_res.get("retired_scores") == 2, "加载完成即退役旧键下的评分，并告知界面数量")
+        check(score_cache.get(_a, _legacy, _mtime, _size) is None, "旧键的错分不再可读")
+        check(score_cache.get(_a, _new, _mtime, _size) is None
+              and score_cache.get_folder(_work, _new) == [],
+              "迁移出的手动标记只是存根行，不会被当成已评分")
+        check(score_cache.get_score(_a, _new)["manual_keep"] == 1, "用户的「保留」标记随照片保留")
+        check(score_cache.get_score(_b, _new) is None, "没有手动标记的照片不留存根")
+        check(score_cache.get(_a, _onnx, _mtime, _size)["score"] == 4.5, "ONNX 缓存不受影响")
+        score_cache.put(_a, _new, _mtime, _size, 4.7, 1, 1, False, "")
+        _row = score_cache.get_score(_a, _new)
+        check(_row["score"] == 4.7 and _row["manual_keep"] == 1, "重新评分写入新分，手动标记仍在")
+        check(score_cache.retire_key(_legacy, _new) == (0, 0), "重复执行无副作用（幂等）")
+
+        ml._backend = "onnx"
+        check(ml.legacy_model_versions() == [] and ml.model_version() == "onnx_best_model.pth_1000",
+              "ONNX 后端键不变、无需退役")
+    finally:
+        ml._backend, ml._model_file_path, ml._model_file_size = _saved
+finally:
+    score_cache._connect, score_cache._release = _real_connect, _real_release
+    photo_scorer._last_retired_scores = 0
     shutil.rmtree(_work, ignore_errors=True)
 
 print("\n" + "═" * 56)
