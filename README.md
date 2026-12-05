@@ -76,9 +76,18 @@ cd electron_app
 ## 测试
 
 ```bash
-python smoke_test/smoke_test.py                 # 基础冒烟测试（无需 API key）
-node electron_app/../smoke_test/_check_i18n_keys.js   # 从 electron_app/ 目录运行
+python smoke_test/smoke_test.py                 # 全功能冒烟测试（无需 API key）
+python smoke_test/smoke_test.py --modules scoring   # 只跑指定模块
+python smoke_test/test_batch_export.py          # 批量导出回归
+python smoke_test/test_editor_presets.py        # 预设 CRUD / edits 清洗
+python smoke_test/test_grade_edits.py           # HSL/分级/暗角/颗粒 生效链路
+python smoke_test/test_digital_employee.py      # 数字员工管线（脱离 Electron）
+node smoke_test/_check_i18n_keys.js             # i18n key 三语齐（electron_app/ 下运行）
 ```
+
+`smoke_test/` 下每个 `test_*.py` 都是独立可运行的集成测试（文件头部有覆盖范围说明），
+测试直接 import `python_backend/` 模块并通过 stdin/stdout IPC 与后端交互，不需要 Electron。
+依赖安装见上文「从源码构建」。
 
 ## 协议
 
