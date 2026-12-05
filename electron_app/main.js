@@ -745,7 +745,10 @@ app.whenReady().then(async () => {
           "style-src 'self' 'unsafe-inline'; " +
           "img-src 'self' local-image: https://studio.dwphoto.top data: blob:; " +
           "font-src 'self' data:; " +
-          "connect-src 'self' https://studio.dwphoto.top; " +
+          // github.com / *.githubusercontent.com: the in-app updater fetches the
+          // installer from GitHub Releases in the renderer (version.json
+          // desktopUpdateUrl). Keep in sync with the meta CSP in index.html.
+          "connect-src 'self' https://studio.dwphoto.top https://github.com https://*.githubusercontent.com; " +
           "media-src 'self'; " +
           "frame-src 'none';"
         ],
