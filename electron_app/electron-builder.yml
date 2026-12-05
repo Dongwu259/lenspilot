@@ -31,8 +31,12 @@ extraResources:
       - "!**/__pycache__/**"
       - "!**/*.pyc"
 
+# Ship the ready-made .ico. Pointing at the .png makes electron-builder run its
+# icon tool (libvips WASM), which instantiates a fresh 1 GB memory per icon
+# size and dies with "WebAssembly.Memory(): could not allocate memory" on a
+# machine with < 7 GB of commit headroom. Same six sizes, same artwork.
 win:
-  icon: assets/icon.png
+  icon: assets/icon.ico
   target:
     - target: dir
       arch: [x64]
