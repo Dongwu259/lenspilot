@@ -100,7 +100,8 @@ DEFAULT_EDITS = {
     # [{id, mode: heal|clone, x, y, r[, sx, sy]}] 坐标 0-1，r 相对短边
     "redeye": None,      # 红眼修正（P4）；[{id, x, y, r}]
     "optics": None,      # 镜头校正（P4，见 optics_fix.py）；None = 关
-    # {"distortion": -100..100, "ca": -100..100, "vig": -100..100}
+    # {"distortion": -100..100, "ca_r": -100..100, "ca_b": -100..100,
+    #  "vig": -100..100, "vig_mid": 0..100, "ca": 旧协议兼容}
     "calibration": None,  # 相机校准（P6，见 calibration.py）；None = 关
     # {"shadows_tint","r_hue","r_sat","g_hue","g_sat","b_hue","b_sat": -100..100}
     # ── PhotoS v2.5 AI 自动修图（auto-tone 预测参数快照；None = 关） ──

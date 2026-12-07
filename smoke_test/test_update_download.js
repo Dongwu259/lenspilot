@@ -171,7 +171,7 @@ async function run() {
     section('5. 生产白名单');
     const prod = createUpdateDownloader();
     for (const [u, want] of [
-      ['https://github.com/Dongwu259/lenspilot/releases/latest/download/LensPilot-Win-GPU-Setup-0.9.1.exe', true],
+      ['https://github.com/Dongwu259/lenspilot/releases/latest/download/LensPilot-Win-GPU-Setup-0.9.2.exe', true],
       ['https://studio.dwphoto.top/downloads/LensPilot-Setup.exe', true],
       ['https://release-assets.githubusercontent.com/github-production-release-asset/1/2', true],
       ['https://objects.githubusercontent.com/x', true],

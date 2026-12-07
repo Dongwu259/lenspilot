@@ -883,8 +883,66 @@ def handle_get_image_info(params):
 
 # RAW 开发基线的 AsShot 色温记忆（手动滑杆初值）：(path, mtime, size) -> K
 _AS_SHOT_K_CACHE = {}
-# 蒙版范围预览 LRU（key 含 path 指纹 + 蒙版 JSON）
+# 蒙版范围预览 LRU（key 含 path 指纹 + 蒙版 JSON + 解码段参数）
 _MASK_PREVIEW_CACHE = {}
+# 蒙版叠加基图 LRU：已解码 + 几何/镜头校正后的图（涂抹时只重算蒙版数组）
+_MASK_BASE_CACHE = {}
+_MASK_BASE_CACHE_MAX = 4
+# 参与解码/几何/光学基图的 edits 子集（影调不参与，避免每笔全链路重算）
+_MASK_DECODER_KEYS = ("develop", "optics", "rotation", "flip_h", "flip_v",
+                      "crop", "rotate_deg")
+
+
+def _mask_decoder_subset(edits):
+    src = edits if isinstance(edits, dict) else {}
+    return {k: src.get(k) for k in _MASK_DECODER_KEYS if k in src}
+
+
+def _mask_base_image(path, full_edits, max_side):
+    """解码 + 几何 + 镜头校正后的蒙版叠加基图（LRU 4，线程安全）。
+
+    与 apply_edits 的可见顺序一致：decode → geometry → optics；影调链不在这里
+    跑（蒙版范围叠加是近似显示，亮度/颜色蒙版仍以解码基图估算）。
+    """
+    mtime, size = _pv_file_fingerprint(path)
+    subset = _mask_decoder_subset(full_edits)
+    key = (os.path.abspath(path), mtime, size, max_side,
+           json.dumps(subset, sort_keys=True, default=str))
+    with _pv_lock:
+        cached = _MASK_BASE_CACHE.pop(key, None)
+        if cached is not None:
+            _MASK_BASE_CACHE[key] = cached  # LRU touch
+            return cached
+
+    img, sw, sh = _load_edit_base(path, full_edits, max_side=max_side)
+    if img is None:
+        return None
+    scale = min(1.0, max_side / max(sw, sh)) if max(sw, sh) else 1.0
+    if scale < 1.0 and img.size != (max(1, round(sw * scale)),
+                                    max(1, round(sh * scale))):
+        img = img.resize((max(1, round(sw * scale)), max(1, round(sh * scale))),
+                         Image.LANCZOS)
+    geom_edits = dict(full_edits)
+    crop = geom_edits.get("crop")
+    if scale < 1.0 and crop and len(crop) == 4:
+        geom_edits["crop"] = [int(c * scale) for c in crop]
+    try:
+        img = _apply_geometry(img.convert("RGB"), geom_edits)
+    except Exception:
+        pass
+    optics = full_edits.get("optics")
+    if optics and isinstance(optics, dict):
+        try:
+            from optics_fix import apply_optics
+            img = apply_optics(img, optics)
+        except Exception:
+            pass
+    with _pv_lock:
+        _MASK_BASE_CACHE[key] = img
+        while len(_MASK_BASE_CACHE) > _MASK_BASE_CACHE_MAX:
+            _MASK_BASE_CACHE.pop(next(iter(_MASK_BASE_CACHE)))
+    return img
+
 
 
 def _as_shot_k_cached(path):
@@ -901,10 +959,13 @@ def _as_shot_k_cached(path):
 @command("mask_preview", "editor",
          "[编辑器] 蒙版范围预览：把一个蒙版（含多组件组合）算成红色叠加图，"
          "供前端在画布上显示选中范围。内容型蒙版（主题/天空/背景/亮度/颜色）"
-         "同样支持。只读。",
+         "同样支持。edits 只需传解码/几何/镜头子集（develop/optics/rotation/"
+         "flip/crop/rotate_deg），叠加与当前预览的裁剪/校正一致。只读。",
          params_schema={"type": "object", "properties": {
              "path": {"type": "string", "description": "照片绝对路径"},
              "mask": {"type": "object", "description": "蒙版 dict（components 组合，与 edits.masks 元素同构）"},
+             "edits": {"type": "object",
+                       "description": "解码/几何/光学子集（develop/optics/rotation/flip_h/flip_v/crop/rotate_deg）"},
              "max_side": {"type": "integer", "description": "预览长边，默认 1024"}},
           "required": ["path", "mask"], "additionalProperties": False},
          agent_tool=False, workfolder_paths=["path"])
@@ -918,17 +979,22 @@ def handle_mask_preview(params):
         max_side = max(256, min(2048, int(params.get("max_side") or 1024)))
     except (TypeError, ValueError):
         max_side = 1024
+    full_edits = load_edits(path)
+    full_edits.update(_mask_decoder_subset(params.get("edits") or {}))
     mtime, size = _pv_file_fingerprint(path)
+    decoder_json = json.dumps(_mask_decoder_subset(full_edits),
+                              sort_keys=True, default=str)
     key = (path, mtime, size, max_side,
-           json.dumps(mask, sort_keys=True, default=str))
+           json.dumps(mask, sort_keys=True, default=str), decoder_json)
     with _pv_lock:
         cached = _MASK_PREVIEW_CACHE.pop(key, None)
         if cached is not None:
             _MASK_PREVIEW_CACHE[key] = cached  # LRU touch
             return {"preview": cached}
     try:
-        # 解码走开发段基线（RAW），与最终 apply_masks 所见一致
-        img, _sw, _sh = _load_edit_base(path, load_edits(path), max_side=max_side)
+        # 解码走开发段基线（RAW），再对齐几何/镜头——蒙版是在几何+光学之后、
+        # 影调链之后应用的，叠加必须与可见画面同一坐标系。
+        img = _mask_base_image(path, full_edits, max_side)
         if img is None:
             return {"error": "Failed to load image"}
         img = img.convert("RGB")

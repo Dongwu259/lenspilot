@@ -42,6 +42,11 @@ const keys = [
   'atSettings', 'atModelStatus', 'atStatusChecking', 'atDownload', 'atStatusReady',
   'atStatusNoEngine', 'atStatusNeedWeights', 'atStatusNeedTower', 'atStatusError',
   'atDlStarting', 'atDlDone', 'atDlError',
+  // 0.9.2: 蒙版精修 / 镜头校正补完 / 16-bit TIFF 导出
+  'peMaskRefineAdd', 'peMaskRefineSub', 'peMaskRefineAddHint', 'peMaskRefineSubHint',
+  'peMaskLuminance',
+  'peOpticsCaR', 'peOpticsCaB', 'peOpticsVigMid', 'peOpticsAutoScaleTip',
+  'pexFormatTiff16',
 ];
 const missing = [];
 for (const k of keys) {

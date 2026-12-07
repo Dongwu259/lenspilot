@@ -92,7 +92,21 @@ def main():
     out3 = apply_masks(base, combo3)
     assert out3.size == base.size  # 有界性与不崩即通过（细节由前述用例覆盖）
 
-    print("[ok] combine: 旧格式兼容/单组件等价/sub 挖洞/inter 相交/三组件链 全部通过")
+    # 6) 笔刷组件 add/sub（0.9.2 蒙版精修）：大笔刷提亮，中心小笔刷减去
+    brush_big = {"type": "brush", "params": {
+        "stamps": [{"x": 0.5, "y": 0.5, "r": 0.30}], "hardness": 0.8}}
+    brush_sub = {"type": "brush", "params": {
+        "stamps": [{"x": 0.5, "y": 0.5, "r": 0.10}], "hardness": 0.8}}
+    combo_brush = [{"id": 1, "amount": 1.0, "invert": False, "adjustments": adj,
+                    "components": [dict(brush_big, mode="add"),
+                                   dict(brush_sub, mode="sub")]}]
+    out_b = apply_masks(base, combo_brush)
+    outer = _mean(out_b, (W // 2 - 50, H // 2 - 10, W // 2 - 40, H // 2 + 10))
+    center = _mean(out_b, (W // 2 - 8, H // 2 - 8, W // 2 + 8, H // 2 + 8))
+    assert outer > 128 + 15, outer          # 笔刷覆盖处被提亮
+    assert abs(center - 128) < 8, center    # sub 笔刷把中心挖回原亮度
+
+    print("[ok] combine: 旧格式兼容/单组件等价/sub 挖洞/inter 相交/三组件链/笔刷 add-sub 全部通过")
     print("P4 COMBINE SMOKE PASSED")
 
 

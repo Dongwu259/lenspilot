@@ -87,6 +87,64 @@ def main():
     # 5) apply_edits 全链路（optics 键）
     full = photo_editor.apply_edits(base, {"optics": {"distortion": 20, "ca": 0, "vig": 20}})
     assert full.size == base.size
+
+    if HAS_CV2:
+        # 6) 0.9.2 畸变正值自动构图：输出尺寸不变且四角无黑边
+        ramp = np.tile(np.linspace(20, 235, W, dtype=np.uint8), (H, 1))
+        grad3 = np.stack([ramp, ramp, ramp], -1)
+        src = Image.fromarray(grad3)
+        out_ds = apply_optics(src, {"distortion": 100, "ca": 0, "vig": 0})
+        assert out_ds.size == src.size
+        a_ds = np.asarray(out_ds)
+        for box in [(0, 0, 12, 12), (W - 12, 0, W, 12),
+                    (0, H - 12, 12, H), (W - 12, H - 12, W, H)]:
+            x0, y0, x1, y1 = box
+            assert int(a_ds[y0:y1, x0:x1].min()) > 5, box   # 旧实现此处为 0（黑角）
+        # 左边界应采到图内渐变（自动缩放 s≈0.76），而不是最左端 20
+        assert int(a_ds[H // 2, 0, 0]) > 30
+
+        # 7) 旧 ca 与 ca_r=ca_b 等价（向后兼容）
+        edge = np.zeros((H, W, 3), np.uint8)
+        edge[:, :W // 3] = 200          # 离中心边缘：径向缩放在此有像素变化
+        edge[:, W // 3:] = 40
+        img_e = Image.fromarray(edge)
+        legacy = apply_optics(img_e, {"ca": 60})
+        split = apply_optics(img_e, {"ca_r": 60, "ca_b": 60})
+        assert np.asarray(legacy).tobytes() == np.asarray(split).tobytes()
+
+        # 8) 色差 R/B 独立：只动蓝通道时 R/G 不变
+        out_ca = apply_optics(img_e, {"ca_b": 80})
+        a0, a1 = np.asarray(edge), np.asarray(out_ca)
+        assert np.allclose(a0[..., 0], a1[..., 0], atol=1)
+        assert np.allclose(a0[..., 1], a1[..., 1], atol=1)
+        assert int(np.abs(a0[..., 2].astype(np.int16)
+                          - a1[..., 2].astype(np.int16)).max()) > 5
+
+        # 9) 暗角中点：mid=0 与旧公式一致；mid 增大后向角部集中
+        uni = np.full((H, W, 3), 100, np.uint8)
+        img_u = Image.fromarray(uni)
+        cx0, cy0 = W / 2.0, H / 2.0
+        nx = (np.arange(W, dtype=np.float32) - cx0) / (W / 2.0)
+        ny = (np.arange(H, dtype=np.float32) - cy0) / (H / 2.0)
+        Xg, Yg = np.meshgrid(nx, ny)
+        R2 = Xg * Xg + Yg * Yg
+        expect = np.clip(100.0 * (1.0 + 0.6 * R2), 0, 255)
+        mid0 = np.asarray(apply_optics(img_u, {"vig": 60, "vig_mid": 0}), np.float32)
+        assert np.allclose(mid0[..., 0], expect, atol=1), "vig_mid=0 应与旧公式一致"
+        mid80 = np.asarray(apply_optics(img_u, {"vig": 60, "vig_mid": 80}), np.float32)
+        # 中心不动；四分之一半径处明显弱于 mid=0；角部峰值保持
+        assert abs(float(mid80[H // 2 - 3:H // 2 + 3, W // 2 - 3:W // 2 + 3].mean()) - 100) < 2
+        q = (H // 2, cx0 + W / 4.0)
+        assert abs(float(mid0[int(q[0]), int(q[1]), 0]) - 115) < 3
+        assert abs(float(mid80[int(q[0]), int(q[1]), 0]) - 100) < 3
+        assert float(mid80[2, 2, 0]) > 130   # 角部仍保留强补偿
+
+    # 10) 新键全链路（ca_r/ca_b/vig_mid）
+    full2 = photo_editor.apply_edits(
+        base, {"optics": {"distortion": 10, "ca_r": 20, "ca_b": -20,
+                          "vig": 20, "vig_mid": 40}})
+    assert full2.size == base.size
+
     print(f"[ok] optics: 恒等/暗角补偿/色差/畸变/全链路 通过 (opencv={HAS_CV2})")
     print("P4 OPTICS SMOKE PASSED")
 

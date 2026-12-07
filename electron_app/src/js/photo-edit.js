@@ -324,6 +324,8 @@ const PhotoEdit = {
     this._curves = {}; this._curveCh = 'rgb';
     this._curveDrag = null; this._curveJustAdded = -1;
     this._masks = []; this._maskSel = -1; this._maskExitMode();
+    this._maskBmpLast = null; this._maskBmpPending = null;
+    clearTimeout(this._maskBmpTimer);
     this._spots = []; this._spotSel = -1; this._spotToggle(false);
     this._presetBase = null; this._presetApplied = null;
     this._presetResolvedEdits = null;
@@ -593,6 +595,11 @@ const PhotoEdit = {
     $('pe-mask-add').querySelectorAll('[data-mt]').forEach(btn => {
       btn.addEventListener('click', () => this._maskAdd(btn.dataset.mt));
     });
+    // AI 蒙版精修：加选/减选笔刷（主体/天空/背景等）
+    ['pe-mask-refine-add', 'pe-mask-refine-sub'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('click', () => this._maskRefine(id.endsWith('-sub') ? 'sub' : 'add'));
+    });
     // 蒙版范围显示开关（红色叠加），记忆上次状态
     try { this._maskShow = localStorage.getItem('pe_mask_show') !== '0'; } catch (_) { this._maskShow = true; }
     const maskShowBtn = document.getElementById('pe-mask-show');
@@ -612,6 +619,7 @@ const PhotoEdit = {
       if (!m) return;
       m.invert = $('pe-ma-invert').checked;
       this._schedulePreview();
+      this._maskOverlayDraw(true);   // 反转后范围叠加立即刷新
     });
     $('pe-mask-del').addEventListener('click', () => this._maskDelete(this._maskSel));
     $('pe-mask-layer').addEventListener('pointerdown', (e) => this._maskPointerDown(e));
@@ -679,7 +687,8 @@ const PhotoEdit = {
     $('pe-optics-dng').addEventListener('click', () => this._importDngProfile());
 
     // ── 镜头校正 (P4-3) ──
-    ['optics-distortion', 'optics-ca', 'optics-vig'].forEach(name => {
+    ['optics-distortion', 'optics-ca', 'optics-ca-b', 'optics-vig',
+     'optics-vig-mid'].forEach(name => {
       $(`pe-${name}`).addEventListener('input', () => {
         $(`pe-${name}-val`).textContent = $(`pe-${name}`).value;
         this._schedulePreview();
@@ -1821,9 +1830,13 @@ const PhotoEdit = {
     e.redeye = reList.length ? reList : null;
     // ── 镜头校正 ──
     const od = parseInt(document.getElementById('pe-optics-distortion').value) || 0;
-    const oc = parseInt(document.getElementById('pe-optics-ca').value) || 0;
+    const ocr = parseInt(document.getElementById('pe-optics-ca').value) || 0;
+    const ocb = parseInt(document.getElementById('pe-optics-ca-b').value) || 0;
     const ov = parseInt(document.getElementById('pe-optics-vig').value) || 0;
-    e.optics = (od || oc || ov) ? { distortion: od, ca: oc, vig: ov } : null;
+    const ovi = parseInt(document.getElementById('pe-optics-vig-mid').value) || 0;
+    e.optics = (od || ocr || ocb || ov || ovi)
+      ? { distortion: od, ca_r: ocr, ca_b: ocb, vig: ov, vig_mid: ovi }
+      : null;
     const vig = g('pe-vignette') / 10;
     e.vignette = vig ? [vig, 0.5, 0.5] : null;
     const gr = g('pe-grain') / 10;
@@ -1936,6 +1949,9 @@ const PhotoEdit = {
         this._maskSeq = this._masks.reduce((s, m) => Math.max(s, m.id || 0), 0);
         this._maskSel = -1;
         this._maskCompSel = -1;
+        this._maskBmpLast = null;       // 换图/撤销后不垫旧位图
+        this._maskBmpPending = null;
+        clearTimeout(this._maskBmpTimer);
         this._maskExitMode();
         this._maskSyncEditor();
         return;
@@ -1964,14 +1980,20 @@ const PhotoEdit = {
       }
       if (k === 'optics') {
         const o = (v && typeof v === 'object') ? v : {};
-        [['distortion', 'pe-optics-distortion'], ['ca', 'pe-optics-ca'],
-         ['vig', 'pe-optics-vig']].forEach(([kk, id]) => {
-          const el = document.getElementById(id);
-          if (!el) return;
-          el.value = Math.max(-100, Math.min(100, Math.round(o[kk] || 0)));
-          const l = document.getElementById(id + '-val');
-          if (l) l.textContent = el.value;
-        });
+        // 旧协议 ca 同时作用于 R/B；新协议 ca_r/ca_b 独立
+        const caR = o.ca_r != null ? o.ca_r : (o.ca || 0);
+        const caB = o.ca_b != null ? o.ca_b : (o.ca || 0);
+        [[o.distortion || 0, 'pe-optics-distortion'],
+         [caR, 'pe-optics-ca'], [caB, 'pe-optics-ca-b'],
+         [o.vig || 0, 'pe-optics-vig'], [o.vig_mid || 0, 'pe-optics-vig-mid']]
+          .forEach(([val, id]) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.value = Math.max(parseInt(el.min, 10) || 0,
+              Math.min(parseInt(el.max, 10) || 100, Math.round(val)));
+            const l = document.getElementById(id + '-val');
+            if (l) l.textContent = el.value;
+          });
         return;
       }
       if (k === 'vignette' || k === 'grain') {
@@ -2317,15 +2339,32 @@ const PhotoEdit = {
     });
   },
 
+  // 统一组件列表（旧格式顶层 type/params 视为单组件；不修改对象）
+  _maskComps(m) {
+    if (!m) return [];
+    if (Array.isArray(m.components) && m.components.length) return m.components;
+    return [{ type: m.type, params: m.params || {}, mode: 'add' }];
+  },
+
   _maskSyncEditor() {
     const editor = document.getElementById('pe-mask-editor');
     const layer = document.getElementById('pe-mask-layer');
     const m = this._masks[this._maskSel] || null;
     if (editor) editor.classList.toggle('hidden', !m);
-    const geo = !!(m && (m.type === 'linear' || m.type === 'radial' || m.type === 'brush'));
+    const comps = this._maskComps(m);
+    const activeGeom = (m && comps[this._maskCompSel]) || comps[0] || null;
+    const geo = !!(activeGeom && (activeGeom.type === 'linear'
+      || activeGeom.type === 'radial' || activeGeom.type === 'brush'));
     if (layer) {
       layer.classList.toggle('active', !!this._maskMode || geo);
-      layer.classList.toggle('brush', this._maskMode === 'paint' || (geo && m.type === 'brush'));
+      layer.classList.toggle('brush',
+        this._maskMode === 'paint' || (geo && activeGeom.type === 'brush'));
+    }
+    // 「精修」加选/减选：仅内容型蒙版（主体/天空/背景/亮度/颜色）需要
+    const refine = document.getElementById('pe-mask-refine');
+    if (refine) {
+      refine.classList.toggle('hidden',
+        !(m && comps.some(c => this._MASK_CONTENT_TYPES.has(c.type))));
     }
     this._maskRenderList();
     this._maskOverlayResize();
@@ -2333,6 +2372,7 @@ const PhotoEdit = {
     document.getElementById('pe-ma-amount').value = Math.round((m.amount != null ? m.amount : 1) * 10);
     document.getElementById('pe-ma-amount-val').textContent = (m.amount != null ? m.amount : 1).toFixed(1);
     document.getElementById('pe-ma-invert').checked = !!m.invert;
+    if (!m.adjustments) m.adjustments = {};
     this._maskAdjDefs.forEach(d => {
       const row = document.querySelector(`.pe-ma-row[data-key="${d.key}"]`);
       if (!row) return;
@@ -2367,6 +2407,12 @@ const PhotoEdit = {
     if (!m) { App.toast(t('peMaskEmpty'), 'warning'); return; }
     this._mcNorm(m);
     this._maskModeTarget = 'comp';
+    // 笔刷组件必须先创建再涂（旧实现只切模式，选中索引越界 → 涂不进去）
+    if (type === 'brush') {
+      this._mcCreate('brush', { stamps: [], hardness: 0.6 });
+      this._maskSetMode('paint');
+      return;
+    }
     this._maskCompSel = m.components.length;
     if (['luminance', 'sky', 'subject', 'background'].includes(type)) {
       this._mcCreate(type, {});
@@ -2375,6 +2421,30 @@ const PhotoEdit = {
     if (type === 'color') { this._maskSetMode('pick-color'); return; }
     this._maskSetMode(type === 'linear' ? 'draw-linear'
       : type === 'radial' ? 'draw-radial' : 'paint');
+  },
+
+  // AI 蒙版精修：在内容型蒙版上追加 add/sub 笔刷组件并进入涂抹
+  _maskRefine(mode) {
+    const m = this._masks[this._maskSel];
+    if (!m) { App.toast(t('peMaskEmpty'), 'warning'); return; }
+    this._mcNorm(m);
+    if (!this._maskComps(m).some(c => this._MASK_CONTENT_TYPES.has(c.type))) {
+      App.toast(t('peMaskRefineAddHint'), 'warning');
+      return;
+    }
+    this._mcCreate('brush', { stamps: [], hardness: 0.6 });
+    const c = m.components[m.components.length - 1];
+    if (c) c.mode = (mode === 'sub') ? 'sub' : 'add';
+    this._maskCompSel = m.components.length - 1;
+    this._mcMirror(m);
+    this._mcSync();
+    this._maskSetMode('paint');
+    const hint = document.getElementById('pe-mask-hint');
+    if (hint) {
+      hint.textContent = t(mode === 'sub' ? 'peMaskRefineSubHint' : 'peMaskRefineAddHint') || '';
+      hint.classList.remove('hidden');
+    }
+    this._schedulePreview();
   },
 
   _mcCreate(type, params) {
@@ -2453,6 +2523,12 @@ const PhotoEdit = {
   _maskAdd(type) {
     if (this._cropMode) this._exitCrop(true);
     this._maskModeTarget = 'new';
+    // 笔刷：先建空蒙版再涂（旧实现只切模式 → 没有可落笔的组件）
+    if (type === 'brush') {
+      this._maskCreate('brush', { stamps: [], hardness: 0.6 });
+      this._maskSetMode('paint');
+      return;
+    }
     if (['luminance', 'sky', 'subject', 'background'].includes(type)) {
       this._maskCreate(type, {});
       return;
@@ -2601,8 +2677,17 @@ const PhotoEdit = {
     // 涂抹: 笔刷（写入选中蒙版的选中 brush 组件）
     if (this._maskMode === 'paint') {
       const m = this._masks[this._maskSel];
-      const geom = this._maskActiveGeom();
-      if (!m || !geom || geom.type !== 'brush') return;
+      if (!m) return;
+      let geom = this._maskActiveGeom();
+      // 容错：选中组件不是笔刷时，切到本蒙版最后一个笔刷组件再涂
+      if (!geom || geom.type !== 'brush') {
+        const comps = this._maskComps(m);
+        const idx = comps.map(c => c.type).lastIndexOf('brush');
+        if (idx < 0) return;
+        this._maskCompSel = idx;
+        geom = comps[idx];
+        this._mcSync();
+      }
       const stampR = this._maskBrushR || 0.06;  // 笔刷半径(相对短边)，可用 [ ] 调整
       const add = (ev) => {
         const [x, y] = toRel(ev);
@@ -2617,7 +2702,7 @@ const PhotoEdit = {
         this._schedulePreview();
       };
       add(e);
-      dragUntil(add, () => {});
+      dragUntil(add, () => { this._maskOverlayDraw(true); });  // 收笔立即刷新合成范围
       return;
     }
 
@@ -2699,7 +2784,7 @@ const PhotoEdit = {
     ctx.stroke();
   },
 
-  _maskOverlayDraw() {
+  _maskOverlayDraw(force) {
     const cv = document.getElementById('pe-mask-canvas');
     if (!cv || !cv.width) return;
     const ctx = cv.getContext('2d');
@@ -2707,13 +2792,9 @@ const PhotoEdit = {
     const X = v => v * W, Y = v => v * H;
     ctx.clearRect(0, 0, W, H);
 
-    const drawLinear = (p) => {
+    // 线性：只画控制线/手柄（合成范围交给后端位图时用）
+    const drawLinearLine = (p) => {
       const x1 = X(p.x1), y1 = Y(p.y1), x2 = X(p.x2), y2 = Y(p.y2);
-      const g = ctx.createLinearGradient(x1, y1, x2, y2);
-      g.addColorStop(0, 'rgba(255,80,80,.30)');
-      g.addColorStop(1, 'rgba(255,80,80,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, W, H);
       ctx.strokeStyle = 'rgba(255,255,255,.9)';
       ctx.lineWidth = 1.5;
       ctx.setLineDash([6, 5]);
@@ -2721,6 +2802,29 @@ const PhotoEdit = {
       ctx.setLineDash([]);
       this._maskPin(ctx, x1, y1);
       this._maskPin(ctx, x2, y2);
+    };
+    const drawLinear = (p) => {
+      const x1 = X(p.x1), y1 = Y(p.y1), x2 = X(p.x2), y2 = Y(p.y2);
+      const g = ctx.createLinearGradient(x1, y1, x2, y2);
+      g.addColorStop(0, 'rgba(255,80,80,.30)');
+      g.addColorStop(1, 'rgba(255,80,80,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+      drawLinearLine(p);
+    };
+    // 径向：椭圆轮廓 + 两个手柄
+    const drawRadialOutline = (p) => {
+      const cx = X(p.cx), cy = Y(p.cy);
+      const rx = (p.rx || 0.3) * W, ry = (p.ry || 0.3) * H;
+      const rot = p.angle || 0;
+      ctx.save();
+      ctx.translate(cx, cy); ctx.rotate(rot); ctx.translate(-cx, -cy);
+      ctx.strokeStyle = 'rgba(255,255,255,.85)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+      this._maskPin(ctx, cx, cy);
+      this._maskPin(ctx, cx + Math.cos(rot) * rx, cy + Math.sin(rot) * ry);
     };
     const drawRadial = (p) => {
       const cx = X(p.cx), cy = Y(p.cy);
@@ -2734,12 +2838,8 @@ const PhotoEdit = {
       g.addColorStop(1, 'rgba(255,80,80,0)');
       ctx.fillStyle = g;
       ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,.85)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
       ctx.restore();
-      this._maskPin(ctx, cx, cy);
-      this._maskPin(ctx, cx + Math.cos(rot) * rx, cy + Math.sin(rot) * ry);
+      drawRadialOutline(p);
     };
     const drawBrush = (geom) => {
       const scale = Math.min(W, H);
@@ -2762,14 +2862,20 @@ const PhotoEdit = {
     }
     const m = this._masks[this._maskSel];
     if (!m) return;
-    // 纯内容型蒙版（亮度/颜色/天空/主体/背景）：后端算红色叠加位图
-    const comps = (Array.isArray(m.components) && m.components.length)
-      ? m.components : [{ type: m.type, params: m.params || {} }];
-    if (comps.every(c => this._MASK_CONTENT_TYPES.has(c.type))) {
-      this._maskOverlayBitmap(m, ctx, W, H);
+    // 含内容型组件或组合蒙版（主体+减选笔刷等）：后端算合成范围位图，
+    // 再叠加当前组件的控制线/笔迹（旧实现只画当前组件，看不到合成结果）
+    const comps = this._maskComps(m);
+    const useBitmap = comps.length > 1
+      || comps.some(c => this._MASK_CONTENT_TYPES.has(c.type));
+    const geom = this._maskActiveGeom();
+    if (useBitmap) {
+      this._maskOverlayBitmap(m, ctx, W, H, !!force);
+      if (!geom) return;
+      if (geom.type === 'linear') drawLinearLine(geom.params || {});
+      else if (geom.type === 'radial') drawRadialOutline(geom.params || {});
+      else if (geom.type === 'brush') drawBrush(geom);
       return;
     }
-    const geom = this._maskActiveGeom();
     if (!geom) return;
     if (geom.type === 'linear') drawLinear(geom.params || {});
     else if (geom.type === 'radial') drawRadial(geom.params || {});
@@ -2779,9 +2885,52 @@ const PhotoEdit = {
   _MASK_CONTENT_TYPES: new Set(['luminance', 'color', 'sky', 'subject', 'background']),
   _maskBmpCache: new Map(),     // key → HTMLImageElement（LRU 8）
   _maskBmpInflight: null,
+  _maskBmpPending: null,
+  _maskBmpTimer: null,
+  _maskBmpLast: null,          // {id, img} 当前蒙版上一张位图（涂抹时先垫底）
 
-  _maskOverlayBitmap(m, ctx, W, H) {
-    const key = JSON.stringify([this._path, m, this._imgW, this._imgH]);
+  // 解码/几何/光学子集：mask_preview 用它对齐裁剪、旋转、水平校正与镜头校正
+  _maskDecoderEdits() {
+    const num = id => {
+      const el = document.getElementById(id);
+      return el ? (parseInt(el.value, 10) || 0) : 0;
+    };
+    const e = this._edits || {};
+    const out = {
+      rotation: e.rotation || 0,
+      flip_h: !!e.flip_h,
+      flip_v: !!e.flip_v,
+      crop: e.crop || null,
+      rotate_deg: num('pe-straighten') / 10,
+    };
+    const od = num('pe-optics-distortion'), ocr = num('pe-optics-ca'),
+      ocb = num('pe-optics-ca-b'), ov = num('pe-optics-vig'),
+      ovi = num('pe-optics-vig-mid');
+    out.optics = (od || ocr || ocb || ov || ovi)
+      ? { distortion: od, ca_r: ocr, ca_b: ocb, vig: ov, vig_mid: ovi }
+      : null;
+    if (this._isRaw) {
+      const wbMode = (document.getElementById('pe-dev-wb') || {}).value || 'camera';
+      const hl = (document.getElementById('pe-dev-hl') || {}).value || 'clip';
+      const expo = num('pe-exposure') / 10;
+      const temp = wbMode === 'manual' ? num('pe-wb-temp') : 0;
+      const tint = wbMode === 'manual' ? num('pe-wb-tint') : 0;
+      const dev = { wb_mode: wbMode, wb_temp: temp, wb_tint: tint,
+        highlight_mode: hl, exposure: expo };
+      const has = wbMode !== 'camera' || hl !== 'clip' || Math.abs(expo) > 0.001
+        || temp || tint;
+      out.develop = has ? dev : null;
+    }
+    return out;
+  },
+
+  _maskBmpKey(m) {
+    return JSON.stringify([this._path, this._imgW, this._imgH, m,
+      this._maskDecoderEdits()]);
+  },
+
+  _maskOverlayBitmap(m, ctx, W, H, force) {
+    const key = this._maskBmpKey(m);
     const cached = this._maskBmpCache.get(key);
     if (cached) {
       // LRU touch
@@ -2790,27 +2939,53 @@ const PhotoEdit = {
       ctx.drawImage(cached, 0, 0, W, H);
       return;
     }
+    // 先垫上一张同蒙版位图（笔迹已变化但新图未回），避免范围闪烁消失
+    if (this._maskBmpLast && m.id != null && this._maskBmpLast.id === m.id) {
+      ctx.drawImage(this._maskBmpLast.img, 0, 0, W, H);
+    }
     if (this._maskBmpInflight === key) return;   // 请求在途，回包后重绘
+    const delay = force ? 0 : (this._maskMode === 'paint' ? 160 : 0);
+    clearTimeout(this._maskBmpTimer);
+    this._maskBmpTimer = setTimeout(() => this._maskBmpRequest(key, m), delay);
+  },
+
+  _maskBmpRequest(key, m) {
+    if (this._maskBmpInflight) {
+      this._maskBmpPending = { key, m };   // 串行化，避免并发解码
+      return;
+    }
     this._maskBmpInflight = key;
-    window.api.sendCommand('mask_preview', { path: this._path, mask: m, max_side: 1024 })
+    window.api.sendCommand('mask_preview', {
+      path: this._path, mask: m, edits: this._maskDecoderEdits(), max_side: 1024,
+    })
       .then((r) => {
         if (this._maskBmpInflight !== key) return;   // 已切到别的蒙版/照片
         this._maskBmpInflight = null;
         const url = r && r.preview;
-        if (!url) return;
-        const img = new Image();
-        img.onload = () => {
-          this._maskBmpCache.set(key, img);
-          while (this._maskBmpCache.size > 8) {
-            this._maskBmpCache.delete(this._maskBmpCache.keys().next().value);
-          }
-          // 仅当仍是同一蒙版选中态才重绘
-          const cur = this._masks[this._maskSel];
-          if (cur === m) this._maskOverlayDraw();
-        };
-        img.src = url;
+        if (url) {
+          const img = new Image();
+          img.onload = () => {
+            this._maskBmpCache.set(key, img);
+            while (this._maskBmpCache.size > 8) {
+              this._maskBmpCache.delete(this._maskBmpCache.keys().next().value);
+            }
+            if (m.id != null) this._maskBmpLast = { id: m.id, img };
+            // 仅当仍是同一蒙版选中态才重绘
+            const cur = this._masks[this._maskSel];
+            if (cur === m) this._maskOverlayDraw();
+          };
+          img.src = url;
+        }
+        const pend = this._maskBmpPending;
+        this._maskBmpPending = null;
+        if (pend && this._masks[this._maskSel] === pend.m) {
+          this._maskBmpRequest(pend.key, pend.m);
+        }
       })
-      .catch(() => { this._maskBmpInflight = null; });
+      .catch(() => {
+        this._maskBmpInflight = null;
+        this._maskBmpPending = null;
+      });
   },
 
   _maskToggleShow() {

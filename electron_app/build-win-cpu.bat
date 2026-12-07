@@ -1,6 +1,6 @@
 @echo off
 echo ==========================================
-echo Building: Windows CPU Lightweight Version (v0.9.1, trimmed)
+echo Building: Windows CPU Lightweight Version (v0.9.2, trimmed)
 echo ==========================================
 
 cd /d %~dp0
@@ -126,4 +126,4 @@ echo.
 echo ==========================================
 echo Done! CPU installer (ONNX, ~345 MB):
 echo ==========================================
-dir "..\package\LensPilot-Win-CPU-Setup-0.9.1.exe"
+dir "..\package\LensPilot-Win-CPU-Setup-0.9.2.exe"

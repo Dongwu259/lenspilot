@@ -925,6 +925,10 @@
               <div class="edit-slider-row"><span><i class="ph ph-gauge"></i> <span data-i18n="peMaskAmount">强度</span></span><input type="range" id="pe-ma-amount" min="0" max="20" value="10" step="1"><span class="edit-val" id="pe-ma-amount-val">1.0</span></div>
               <label class="pe-mask-invert"><input type="checkbox" id="pe-ma-invert"> <span data-i18n="peMaskInvert">反转蒙版</span></label>
               <div class="edit-slider-row"><span><i class="ph ph-paint-brush"></i> <span data-i18n="peMaskBrushSize">笔刷半径</span></span><input type="range" id="pe-mask-brush-r" min="1" max="20" value="6" step="1"><span class="edit-val" id="pe-mask-brush-r-val">6</span></div>
+              <div class="pe-dot-row pe-mask-refine hidden" id="pe-mask-refine">
+                <button class="pe-zone" id="pe-mask-refine-add" data-i18n="peMaskRefineAdd" data-i18n-title="peMaskRefineAddHint" title="涂抹以加选到当前蒙版（Esc 结束）">加选</button>
+                <button class="pe-zone" id="pe-mask-refine-sub" data-i18n="peMaskRefineSub" data-i18n-title="peMaskRefineSubHint" title="涂抹以从当前蒙版减去（Esc 结束）">减选</button>
+              </div>
               <div id="pe-ma-sliders"></div>
               <div class="pe-subsection"><i class="ph ph-layers"></i> <span data-i18n="peMaskComps">蒙版组件</span></div>
               <div class="pe-mask-list" id="pe-mc-list"></div>
@@ -998,9 +1002,11 @@
           <div class="edit-row"><span class="edit-label"><i class="ph ph-palette"></i> <span data-i18n="peSrgb">sRGB 标记</span></span><input type="checkbox" id="pe-srgb" class="pe-checkbox"></div>
           <div class="edit-row"><span class="edit-label"><i class="ph ph-compass"></i> <span data-i18n="peAutoStraighten">自动扶正</span></span><input type="checkbox" id="pe-auto-straighten" class="pe-checkbox"></div>
           <div class="pe-subsection"><i class="ph ph-aperture"></i> <span data-i18n="peOptics">镜头校正</span></div>
-          <div class="edit-slider-row"><span><i class="ph ph-circle-notch"></i> <span data-i18n="peOpticsDistortion">畸变</span></span><input type="range" id="pe-optics-distortion" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-optics-distortion-val">0</span></div>
-          <div class="edit-slider-row"><span><i class="ph ph-rainbow"></i> <span data-i18n="peOpticsCa">色差</span></span><input type="range" id="pe-optics-ca" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-optics-ca-val">0</span></div>
+          <div class="edit-slider-row" data-i18n-title="peOpticsAutoScaleTip" title="畸变为正值时自动缩放取景，不产生黑边"><span><i class="ph ph-circle-notch"></i> <span data-i18n="peOpticsDistortion">畸变</span></span><input type="range" id="pe-optics-distortion" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-optics-distortion-val">0</span></div>
+          <div class="edit-slider-row"><span><i class="ph ph-rainbow"></i> <span data-i18n="peOpticsCaR">色差·红</span></span><input type="range" id="pe-optics-ca" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-optics-ca-val">0</span></div>
+          <div class="edit-slider-row"><span><i class="ph ph-rainbow"></i> <span data-i18n="peOpticsCaB">色差·蓝</span></span><input type="range" id="pe-optics-ca-b" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-optics-ca-b-val">0</span></div>
           <div class="edit-slider-row"><span><i class="ph ph-sun-dim"></i> <span data-i18n="peOpticsVig">暗角补偿</span></span><input type="range" id="pe-optics-vig" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-optics-vig-val">0</span></div>
+          <div class="edit-slider-row"><span><i class="ph ph-circle-half"></i> <span data-i18n="peOpticsVigMid">暗角中点</span></span><input type="range" id="pe-optics-vig-mid" min="0" max="100" value="0" step="1"><span class="edit-val" id="pe-optics-vig-mid-val">0</span></div>
           <div class="edit-row"><span class="edit-label"><i class="ph ph-file-plus"></i> <span data-i18n="peDngProfile">镜头档案</span></span>
             <button id="pe-optics-dng" class="btn btn-outline btn-sm" data-i18n="peDngProfileBtn">读取 DNG 档案</button></div>
         </div>
@@ -1063,7 +1069,7 @@
         <div class="pex-body">
           <div class="pex-row"><label data-i18n="pexFormat">格式</label>
             <select id="pex-format" class="pex-input">
-              <option value="JPEG" selected>JPEG</option><option value="PNG">PNG</option><option value="WEBP">WebP</option><option value="TIFF">TIFF</option>
+              <option value="JPEG" selected>JPEG</option><option value="PNG">PNG</option><option value="WEBP">WebP</option><option value="TIFF">TIFF</option><option value="TIFF16" data-i18n="pexFormatTiff16">16-bit TIFF (RAW)</option>
             </select></div>
           <div class="pex-row" id="pex-quality-row"><label data-i18n="pexQuality">质量</label>
             <input type="range" id="pex-quality" min="60" max="100" step="1" value="90" style="flex:1"><b id="pex-quality-val">90</b></div>

@@ -1,7 +1,7 @@
 # LensPilot 硬件指南
 
 > 更新日期:2026-09-05
-> 适用版本:LensPilot 0.9.1
+> 适用版本:LensPilot 0.9.2
 > 资源占用数据为 Windows 开发机实测(2026-09);Mac 的 Metal 数据见「Mac 配置」节
 
 本文回答三个问题:
