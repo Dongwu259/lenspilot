@@ -30,8 +30,9 @@ from editor_render import (  # noqa: F401
     _apply_edits_preview, render_edit_thumbnail, render_preset_thumbnails,
     OperationCancelled,
     _PV_CACHE, _PV_CACHE_MAX, _pv_lock, _pv_stats,
-    _pv_file_fingerprint, _pv_geom_key,
+    _pv_file_fingerprint, _pv_geom_key, _load_edit_base,
 )
+import raw_develop  # noqa: F401 — RAW 原生解码（开发段/尺寸/16-bit）
 from editor_info import _detect_color_space, _extract_exif  # noqa: F401
 
 # Batch cancellation: IPC handlers run in a thread pool, so a cancel command can
@@ -114,13 +115,13 @@ def handle_apply_edits(params):
         return _apply_edits_preview(path, edits, params.get("preview_max_side", 800))
 
     try:
-        img = _load_image_rgb(path)
-        if img is None:
-            return {"error": "Failed to load image"}
-
-        # Merge with saved edits if not explicitly provided
+        # Merge with saved edits if not explicitly provided（先合并再解码——RAW
+        # 开发段要吃 develop 参数）
         full_edits = load_edits(path)
         full_edits.update(edits)
+        img, _src_w, _src_h = _load_edit_base(path, full_edits)
+        if img is None:
+            return {"error": "Failed to load image"}
 
         result = apply_edits(img, full_edits)
 
@@ -197,15 +198,19 @@ def handle_apply_edits_tile(params):
             _TILE_CACHE[key] = entry  # LRU touch
     if entry is None:
         try:
-            img = _load_image_rgb(path)
+            # RAW 走开发段（max_side 让 LibRaw 只解到 tile 需要的分辨率）
+            img, src_w, src_h = _load_edit_base(path, full_edits,
+                                                max_side=_TILE_MAX_SIDE)
             if img is None:
                 return {"error": "Failed to load image"}
             render_edits = full_edits
             # Cap pathological originals to bound memory; crop coordinates are
-            # in post-geometry space, so scale them with the decode ratio.
-            w0, h0 = img.size
+            # in post-geometry space (src_* = 开发后全尺寸), so scale them with
+            # the decode ratio.
+            w0, h0 = src_w, src_h
             scale = min(1.0, _TILE_MAX_SIDE / max(w0, h0)) if max(w0, h0) else 1.0
-            if scale < 1.0:
+            if scale < 1.0 and img.size != (max(1, round(w0 * scale)),
+                                            max(1, round(h0 * scale))):
                 img = img.resize((max(1, round(w0 * scale)), max(1, round(h0 * scale))),
                                  Image.LANCZOS)
                 render_edits = dict(full_edits)
@@ -382,14 +387,14 @@ def handle_batch_apply_edits(params):
         try:
             if not os.path.exists(p):
                 raise FileNotFoundError(p)
-            img = _load_image_rgb(p)
-            if img is None:
-                raise ValueError(f"无法加载: {p}")
             if _batch_is_cancelled(task_id):
                 cancelled = True
                 break
             full_edits = load_edits(p)
             full_edits.update(edits)
+            img, _sw, _sh = _load_edit_base(p, full_edits, max_side=1280)
+            if img is None:
+                raise ValueError(f"无法加载: {p}")
             # 缩略图级渲染（第 2 项优化）：此处只为刷新缩略图，
             # 不必对全尺寸原图跑完整像素管线（LUT/HSL/降噪等在小图上等价）
             out, _thumb_scale = render_edit_thumbnail(
@@ -519,13 +524,13 @@ def handle_batch_apply_preset(params):
         try:
             if not os.path.exists(p):
                 raise FileNotFoundError(p)
-            img = _load_image_rgb(p)
-            if img is None:
-                raise ValueError(f"无法加载: {p}")
             if _batch_is_cancelled(task_id):
                 cancelled = True
                 break
             target = load_edits(p)
+            img, _sw, _sh = _load_edit_base(p, target, max_side=1280)
+            if img is None:
+                raise ValueError(f"无法加载: {p}")
             adaptive_edits = {}
             if reference_mode:
                 # Reference presets are inherently per-photo: fit the target
@@ -585,7 +590,7 @@ def handle_auto_enhance(params):
         return {"error": "Invalid path"}
 
     try:
-        img = _load_image_rgb(path)
+        img, _sw, _sh = _load_edit_base(path, load_edits(path), max_side=800)
         if img is None:
             return {"error": "Failed to load image"}
 
@@ -751,9 +756,10 @@ def handle_auto_tone_editor(params):
         except Exception as e:
             return {"error": f"predict failed: {e}"}
 
-    # 预览：缩略图上应用参数（快）；全分辨率应用统一走 apply_edits
+    # 预览：缩略图上应用参数（快）；全分辨率应用统一走 apply_edits。
+    # 解码走开发段基线（RAW），保证预览与最终 apply_edits 所见一致。
     try:
-        img = _load_image_rgb(path)
+        img, _sw, _sh = _load_edit_base(path, load_edits(path), max_side=800)
         if img is None:
             return {"error": "Failed to load image"}
         # 记忆层（JitRL 式, best-effort）：建议快照 + 同批折扣检索重排
@@ -837,18 +843,32 @@ def handle_get_image_info(params):
         return info
     except Exception:
         pass
-    # RAW 等 PIL 打不开的格式: 用 _load_image_rgb(内嵌预览)取尺寸,
-    # 与 apply_edits 的处理对象一致,保证前端裁剪坐标换算正确
+    # RAW 等 PIL 打不开的格式：报告 RAW 原生解码（含 EXIF 转正）后的尺寸——
+    # 编辑器的解码基线就是它（raw_develop），前端裁剪/缩放坐标系据此换算。
+    if raw_develop.AVAILABLE and raw_develop.is_raw(path):
+        dims = raw_develop.raw_dimensions(path)
+        if dims:
+            return {
+                'colorSpace': 'sRGB',
+                'width': dims[0],
+                'height': dims[1],
+                'exif': {},
+                'raw': True,
+            }
+    # 开发模块不可用时回退内嵌预览尺寸
     try:
         img = _load_image_rgb(path)
         if img is None:
             return {'error': 'Failed to load image'}
-        return {
+        info = {
             'colorSpace': _detect_color_space(img),
             'width': img.width,
             'height': img.height,
             'exif': {},
         }
+        if raw_develop.is_raw(path):
+            info['raw'] = True
+        return info
     except Exception as e:
         return {'error': str(e)}
 
@@ -860,7 +880,40 @@ _EXPORT_FORMATS = {
     "PNG": (".png", "PNG"),
     "WEBP": (".webp", "WEBP"),
     "TIFF": (".tif", "TIFF"),
+    "TIFF16": (".tif", None),   # RAW 16-bit 直出（pil_fmt None → 走 tifffile 分支）
 }
+
+
+def _edits_only_develop(edits):
+    """除 develop 外全部参数都等于默认值 → 该照片可走 RAW 16-bit 直出。"""
+    for k, v in (edits or {}).items():
+        if k == "develop":
+            continue
+        if k == "edits":
+            continue
+        if v != DEFAULT_EDITS.get(k):
+            return False
+    return True
+
+
+def _save_tiff16(path, edits, out_path, max_edge, cancel_check):
+    """RAW → 开发（uint16 sRGB）→ tifffile 直写 16-bit TIFF。
+
+    像素段显示域算子不参与（位深无法无损往返）——调用方须先确认
+    edits 只含 develop（_edits_only_develop）。返回字节数。"""
+    img8, arr16, err = raw_develop.develop_raw_16bit(
+        path, (edits or {}).get("develop"), cancel_check=cancel_check)
+    if err or arr16 is None:
+        raise ValueError(f"RAW 16-bit 开发失败: {err or 'unknown'}")
+    if max_edge and max(arr16.shape[1], arr16.shape[0]) > max_edge:
+        w, h = arr16.shape[1], arr16.shape[0]
+        scale = max_edge / max(w, h)
+        nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
+        import cv2   # 打包必带（denoise/scunet 依赖；PIL 放不下 uint16 RGB）
+        arr16 = cv2.resize(arr16, (nw, nh), interpolation=cv2.INTER_LANCZOS4)
+    import tifffile
+    tifffile.imwrite(out_path, arr16, photometric="rgb")
+    return os.path.getsize(out_path)
 
 
 def _export_unique_path(dest_dir, stem, ext):
@@ -934,13 +987,26 @@ def handle_batch_export_edited(params):
         try:
             if not os.path.isfile(path):
                 raise FileNotFoundError(name)
-            img = _load_image_rgb(path)
+            file_edits = load_edits(path)
+            # 16-bit TIFF 直出：RAW 且除 develop 外无其他编辑（显示域算子
+            # 8-bit 进出，掺了就回退 8-bit TIFF，诚实不虚标位深）。
+            if fmt == "TIFF16" and _edits_only_develop(file_edits) \
+                    and raw_develop.AVAILABLE and raw_develop.is_raw(path):
+                out_path = _export_unique_path(dest_dir,
+                                               os.path.splitext(name)[0], ext)
+                size = _save_tiff16(path, file_edits, out_path, max_edge,
+                                    cancel_check=lambda: _batch_is_cancelled(task_id))
+                exported += 1
+                send_event("batch_export_progress",
+                           {"current": i + 1, "total": total, "name": name})
+                continue
+            img, _sw, _sh = _load_edit_base(path, file_edits)
             if img is None:
                 raise ValueError("load failed")
             if _batch_is_cancelled(task_id):
                 raise OperationCancelled()
             src_info = dict(img.info)  # LUT 等步骤可能丢 info,留底
-            out = apply_edits(img, load_edits(path),
+            out = apply_edits(img, file_edits,
                               cancel_check=lambda: _batch_is_cancelled(task_id))
 
             # 尺寸:长边封顶(只缩不放)

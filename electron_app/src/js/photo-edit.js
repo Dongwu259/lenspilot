@@ -163,6 +163,7 @@ const PhotoEdit = {
       calibration: null,
       masks: null, spots: null, redeye: null, optics: null,
       vignette: null, grain: null, rotate_deg: 0,
+      develop: null,
     };
   },
 
@@ -496,6 +497,11 @@ const PhotoEdit = {
     $('pe-log-curve').addEventListener('change', () => this._schedulePreview());
     ['pe-auto-levels','pe-auto-straighten','pe-grayscale','pe-sepia','pe-srgb'].forEach(id => {
       $(id).addEventListener('change', () => this._schedulePreview());
+    });
+    // ── RAW 开发段：白平衡基准/高光恢复改变解码基线 ──
+    ['pe-dev-wb', 'pe-dev-hl'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('change', () => { this._syncRawUi(); this._schedulePreview(); });
     });
     $('pe-wb-ref-btn').addEventListener('click', () => this._pickFile('wb_reference'));
     $('pe-wb-ref-clear').addEventListener('click', () => this._clearEdit('wb_reference'));
@@ -1665,7 +1671,7 @@ const PhotoEdit = {
   },
 
   async _loadColorSpace(path) {
-    const el = document.getElementById('pe-color-space');
+    const el = document.getElementById('pe-color-space-text');
     if (!el) return;
     el.textContent = '';
     if (!path) return;
@@ -1676,7 +1682,30 @@ const PhotoEdit = {
         this._imgH = r.height;
         if (r.colorSpace) el.textContent = r.colorSpace + ' · ' + r.width + '×' + r.height;
       }
+      this._setRawUi(!!(r && r.raw));
     } catch (_) { /* ignore */ }
+  },
+
+  // ── RAW 开发段 UI（原生解码徽章 + 参数组可见性 + 滑杆域路由） ──
+
+  _setRawUi(isRaw) {
+    this._isRaw = !!isRaw;
+    const badge = document.getElementById('pe-raw-badge');
+    if (badge) badge.classList.toggle('hidden', !this._isRaw);
+    const grp = document.getElementById('pe-raw-group');
+    if (grp) grp.hidden = !this._isRaw;
+    this._syncRawUi();
+  },
+
+  _syncRawUi() {
+    if (!this._isRaw) return;
+    // RAW：warmth 是显示域参数（不参与开发域），置灰防"拖了没反应"；
+    // 色温/色调滑杆仅手动白平衡模式参与开发域计算，其余模式置灰
+    const manual = (document.getElementById('pe-dev-wb') || {}).value === 'manual';
+    [['pe-warmth', false], ['pe-wb-temp', manual], ['pe-wb-tint', manual]].forEach(([id, on]) => {
+      const el = document.getElementById(id);
+      if (el) el.disabled = !on;
+    });
   },
 
   // ── Sliders ──
@@ -1760,11 +1789,64 @@ const PhotoEdit = {
     // ── AI 自动修图参数快照（存于 this._edits,非滑杆;None = 关） ──
     e.auto_tone = (this._edits.auto_tone && typeof this._edits.auto_tone === 'object')
       ? this._edits.auto_tone : null;
+    // ── RAW 开发段：曝光/色温/色调滑杆改写入 develop（线性域）；全部默认时
+    // 不发 develop 键（后端按 DEFAULT_DEVELOP 解码，sidecar 不落盘） ──
+    if (this._isRaw) {
+      const wbMode = (document.getElementById('pe-dev-wb') || {}).value || 'camera';
+      const hl = (document.getElementById('pe-dev-hl') || {}).value || 'clip';
+      const expo = e.exposure || 0;
+      const dev = {
+        wb_mode: wbMode,
+        wb_temp: wbMode === 'manual' ? (e.wb_temp || 0) : 0,
+        wb_tint: wbMode === 'manual' ? (e.wb_tint || 0) : 0,
+        highlight_mode: hl,
+        exposure: expo,
+      };
+      const hasDev = wbMode !== 'camera' || hl !== 'clip' || Math.abs(expo) > 0.001
+        || (wbMode === 'manual' && (dev.wb_temp || dev.wb_tint));
+      if (hasDev) e.develop = dev;
+      // 顶层键一律清零——单一事实源在 develop，防止开发段关闭后旧值突然生效
+      e.exposure = 0;
+      e.warmth = 0;
+      e.wb_temp = 0;
+      e.wb_tint = 0;
+    } else {
+      e.develop = null;
+    }
     return e;
   },
 
   _setSliders(edits) {
     Object.entries(edits).forEach(([k, v]) => {
+      // ── RAW 开发段：两个 select + 联动滑杆（手动色温/色调/曝光值住在 develop 里） ──
+      if (k === 'develop') {
+        const d = (v && typeof v === 'object') ? v : {};
+        const wb = document.getElementById('pe-dev-wb');
+        if (wb) wb.value = d.wb_mode || 'camera';
+        const hl = document.getElementById('pe-dev-hl');
+        if (hl) hl.value = d.highlight_mode || 'clip';
+        const manual = (d.wb_mode || 'camera') === 'manual';
+        const wt = document.getElementById('pe-wb-temp');
+        if (wt) {
+          wt.value = manual && d.wb_temp ? Math.round(d.wb_temp) : 0;
+          const l = document.getElementById('pe-wb-temp-val');
+          if (l) l.textContent = this._sliderVal('wb-temp');
+        }
+        const tt = document.getElementById('pe-wb-tint');
+        if (tt) {
+          tt.value = manual ? Math.max(-100, Math.min(100, Math.round(d.wb_tint || 0))) : 0;
+          const l = document.getElementById('pe-wb-tint-val');
+          if (l) l.textContent = tt.value;
+        }
+        const ex = document.getElementById('pe-exposure');
+        if (ex && typeof d.exposure === 'number') {
+          ex.value = Math.round(d.exposure * 10);
+          const l = document.getElementById('pe-exposure-val');
+          if (l) l.textContent = this._sliderVal('exposure');
+        }
+        this._syncRawUi();
+        return;
+      }
       // 文件选择类: 只恢复文件名标签+清除按钮(无对应滑杆)
       if (k === 'wb_reference' || k === 'lut_file') {
         const base = k === 'wb_reference' ? 'pe-wb-ref' : 'pe-lut';

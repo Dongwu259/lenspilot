@@ -14,7 +14,28 @@ from PIL import Image, ImageEnhance, ImageFilter
 import numpy as np
 
 from model_loader import _load_image_rgb
+import raw_develop          # RAW 原生解码（demosaic 开发段；缺失时自动回退内嵌预览）
 from service import send_log
+
+
+def _load_edit_base(path, edits=None, max_side=None):
+    """编辑链路的解码入口。→ (PIL.Image, src_w, src_h)
+
+    RAW 文件走 raw_develop 的 demosaic 开发段（开发域 WB/曝光/高光恢复，参数取
+    edits["develop"]），src_w/src_h = 开发后全尺寸（crop 坐标基准）；其余文件维持
+    model_loader（内嵌预览/直解）——评分与 auto-tone 预测基线不受影响。
+    开发失败自动回退内嵌预览路径。"""
+    if raw_develop.AVAILABLE and raw_develop.is_raw(path):
+        img, meta = raw_develop.develop_raw(path, (edits or {}).get("develop"),
+                                            max_side=max_side)
+        if img is not None:
+            if isinstance(meta, dict) and meta.get("width"):
+                return img, int(meta["width"]), int(meta["height"])
+            return img, img.size[0], img.size[1]
+    img = _load_image_rgb(path)
+    if img is None:
+        return None, 0, 0
+    return img, img.size[0], img.size[1]
 
 
 # ── Sidecar path helpers ──
@@ -87,6 +108,11 @@ DEFAULT_EDITS = {
     #        "strength": 0-1}——存预测快照而非开关,导出/重放零重推理；
     # 应用经 photo_s.autotone.apply_auto_tone_params(纯 adjust/grade,CPU 也可)。
     "auto_tone": None,
+    # RAW 开发段参数（仅 RAW 生效；raw_develop.normalize_dev 定义的键面）：
+    # {wb_mode: camera|auto|daylight|manual, wb_temp: K, wb_tint: -100..100,
+    #  highlight_mode: clip|blend|rebuild, exposure: ±3.0EV}；None = 未启用
+    # （非 RAW 文件 / 老 sidecar 行为不变——像素段曝光/色温照常应用）。
+    "develop": None,
 }
 
 
@@ -167,6 +193,10 @@ def _apply_pixel(pil_img, edits, cancel_check=None):
     _check_cancel(cancel_check)
     img = pil_img
 
+    # RAW 开发段（decode 阶段）接管了曝光/色温/色调——线性域做完后像素段
+    # 不再重复应用，防同一参数双份。老 sidecar（无 develop 键）行为不变。
+    dev_active = isinstance(edits.get("develop"), dict)
+
     # ── 镜头校正（P4-3）：光学缺陷先修，再谈影调 ──
     try:
         optics = edits.get("optics")
@@ -187,7 +217,7 @@ def _apply_pixel(pil_img, edits, cancel_check=None):
 
     # ── Exposure (gamma-inspired curve via power) ──
     ev = edits.get("exposure", 0.0)
-    if abs(ev) > 0.001:
+    if not dev_active and abs(ev) > 0.001:
         # exposure: +1.0 = 2x brighter (gamma 0.5), -1.0 = 2x darker (gamma 2.0)
         factor = 1.0 + ev * 0.8
         enhancer = ImageEnhance.Brightness(img)
@@ -207,7 +237,7 @@ def _apply_pixel(pil_img, edits, cancel_check=None):
 
     # ── Warmth (color temperature via numpy channel adjustment) ──
     warmth = edits.get("warmth", 0.0)
-    if abs(warmth) > 0.001:
+    if not dev_active and abs(warmth) > 0.001:
         arr = np.array(img, dtype=np.float32)
         r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
         if warmth > 0:
@@ -265,13 +295,15 @@ def _apply_pixel(pil_img, edits, cancel_check=None):
         wb_ref = str(edits.get("wb_reference", "") or "").strip()
         wb_temp = edits.get("wb_temp", 0) or 0
         wb_tint = edits.get("wb_tint", 0) or 0
-        if wb_ref or wb_temp or wb_tint:
+        # 灰卡参考 WB 不随 develop 走（前端不路由它），显示域照常生效；
+        # 手动色温/色调在 RAW 下已由开发域接管，跳过防双份。
+        if wb_ref or (not dev_active and (wb_temp or wb_tint)):
             from photo_s.adjust import apply_white_balance
             img = apply_white_balance(
                 img,
                 reference=wb_ref or None,
-                temp=float(wb_temp) if wb_temp else None,
-                tint=float(wb_tint))
+                temp=float(wb_temp) if (not dev_active and wb_temp) else None,
+                tint=float(wb_tint) if not dev_active else 0)
     except Exception:
         pass
 
@@ -553,6 +585,9 @@ def _apply_edits_preview(path, edits, max_side=800):
     full_edits = load_edits(path)
     full_edits.update(edits)
     mtime, size = _pv_file_fingerprint(path)
+    # RAW 开发参数指纹：拖 WB/高光/曝光滑杆改变解码基线，必须使解码层失效
+    dev_key = (raw_develop.dev_hash(full_edits.get("develop"))
+               if (raw_develop.AVAILABLE and raw_develop.is_raw(path)) else "")
     detail_key = None
     if detail:
         detail_key = (path, mtime, size, max_side,
@@ -566,19 +601,21 @@ def _apply_edits_preview(path, edits, max_side=800):
     if detail:
         # Detail path: decode at requested resolution. Caches are sized for the
         # interactive 1280px preview and must not be reused here.
-        img = _load_image_rgb(path)
+        img, sw, sh = _load_edit_base(path, full_edits, max_side=max_side)
         if img is None:
             return {"error": "Failed to load image"}
-        w, h = img.size
-        scale = min(1.0, max_side / max(w, h))
+        scale = min(1.0, max_side / max(sw, sh)) if max(sw, sh) else 1.0
         base = img
-        if scale < 1.0:
-            base = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
+        if scale < 1.0 and img.size != (max(1, round(sw * scale)),
+                                        max(1, round(sh * scale))):
+            base = img.resize((max(1, round(sw * scale)), max(1, round(sh * scale))),
+                              Image.LANCZOS)
         geom = None
     else:
         with _pv_lock:
             e = _PV_CACHE.get(path) if mtime is not None else None
-            if e and e["mtime"] == mtime and e["size"] == size:
+            if e and e["mtime"] == mtime and e["size"] == size \
+                    and e.get("dev_key", "") == dev_key:
                 _PV_CACHE[path] = _PV_CACHE.pop(path)  # LRU touch
                 scale, base = e["scale"], e["base"]
                 _pv_stats["decode_hit"] += 1
@@ -586,18 +623,20 @@ def _apply_edits_preview(path, edits, max_side=800):
                 scale = base = None
 
         if scale is None:
-            img = _load_image_rgb(path)
+            img, sw, sh = _load_edit_base(path, full_edits, max_side=1280)
             if img is None:
                 return {"error": "Failed to load image"}
             _max_preview = 1280
-            w, h = img.size
-            scale = min(1.0, _max_preview / max(w, h))
+            scale = min(1.0, _max_preview / max(sw, sh)) if max(sw, sh) else 1.0
             base = img
-            if scale < 1.0:
-                base = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
+            if scale < 1.0 and img.size != (max(1, round(sw * scale)),
+                                            max(1, round(sh * scale))):
+                base = img.resize((max(1, round(sw * scale)), max(1, round(sh * scale))),
+                                  Image.LANCZOS)
             with _pv_lock:
                 _PV_CACHE[path] = {"mtime": mtime, "size": size, "scale": scale,
-                                   "base": base, "geom_key": None, "geom_img": None}
+                                   "base": base, "geom_key": None, "geom_img": None,
+                                   "dev_key": dev_key}
                 while len(_PV_CACHE) > _PV_CACHE_MAX:
                     _PV_CACHE.pop(next(iter(_PV_CACHE)))
                 _pv_stats["decode_miss"] += 1
@@ -666,7 +705,11 @@ def render_preset_thumbnails(path, base_edits, presets, max_side=180):
     if not presets:
         return {"thumbs": []}
 
+    full = load_edits(path)
+    full.update(base_edits or {})
     mtime, size = _pv_file_fingerprint(path)
+    dev_key = (raw_develop.dev_hash(full.get("develop"))
+               if (raw_develop.AVAILABLE and raw_develop.is_raw(path)) else "")
     key = (path, mtime, size, max_side,
            json.dumps(base_edits or {}, sort_keys=True, default=str),
            json.dumps([(p.get("id"), p.get("edits") or {},
@@ -682,27 +725,27 @@ def render_preset_thumbnails(path, base_edits, presets, max_side=180):
     scale = None
     with _pv_lock:
         e = _PV_CACHE.get(path) if mtime is not None else None
-        if e and e["mtime"] == mtime and e["size"] == size:
+        if e and e["mtime"] == mtime and e["size"] == size \
+                and e.get("dev_key", "") == dev_key:
             _PV_CACHE[path] = _PV_CACHE.pop(path)
             scale, base_img = e["scale"], e["base"]
     if scale is None:
-        img = _load_image_rgb(path)
+        img, sw, sh = _load_edit_base(path, full, max_side=1280)
         if img is None:
             return {"error": "Failed to load image"}
-        w, h = img.size
-        scale = min(1.0, 1280 / max(w, h)) if max(w, h) else 1.0
+        scale = min(1.0, 1280 / max(sw, sh)) if max(sw, sh) else 1.0
         base_img = img
-        if scale < 1.0:
-            base_img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))),
+        if scale < 1.0 and img.size != (max(1, round(sw * scale)),
+                                        max(1, round(sh * scale))):
+            base_img = img.resize((max(1, round(sw * scale)), max(1, round(sh * scale))),
                                   Image.LANCZOS)
         with _pv_lock:
             _PV_CACHE[path] = {"mtime": mtime, "size": size, "scale": scale,
-                               "base": base_img, "geom_key": None, "geom_img": None}
+                               "base": base_img, "geom_key": None, "geom_img": None,
+                               "dev_key": dev_key}
             while len(_PV_CACHE) > _PV_CACHE_MAX:
                 _PV_CACHE.pop(next(iter(_PV_CACHE)))
 
-    full = load_edits(path)
-    full.update(base_edits or {})
     if scale < 1.0:
         crop = full.get("crop")
         if crop and len(crop) == 4:

@@ -673,7 +673,7 @@
           <button id="pe-next-btn" class="pe-nav-btn" data-i18n-title="peNext" title="下一张"><i class="ph ph-caret-right"></i></button>
         </div>
         <div id="pe-filmstrip" class="pe-filmstrip hidden"></div>
-        <div id="pe-color-space" style="font-size:11px;color:rgba(255,255,255,.4);padding:2px 0;min-height:16px"></div>
+        <div id="pe-color-space" style="font-size:11px;color:rgba(255,255,255,.4);padding:2px 0;min-height:16px"><span id="pe-raw-badge" class="hidden" style="display:inline-block;padding:1px 8px;margin-right:8px;border-radius:999px;font-weight:600;background:rgba(245,158,11,.18);color:#fbbf24" data-i18n="peRawBadge">RAW 原生解码</span><span id="pe-color-space-text"></span></div>
       </div>
       <!-- Right: edit sliders panel -->
       <div class="pe-panel">
@@ -813,6 +813,22 @@
           </div>
           <div class="edit-slider-row"><span><i class="ph ph-ruler"></i> <span data-i18n="peStraighten">水平校正</span></span><input type="range" id="pe-straighten" min="-100" max="100" value="0" step="2"><span class="edit-val" id="pe-straighten-val">0.0°</span></div>
           <div class="edit-slider-row"><span><i class="ph ph-sun"></i> <span data-i18n="peExposure">曝光</span></span><input type="range" id="pe-exposure" min="-30" max="30" value="0" step="1"><span class="edit-val" id="pe-exposure-val">0.0</span></div>
+          <div id="pe-raw-group" hidden>
+            <div class="edit-slider-row"><span><i class="ph ph-camera"></i> <span data-i18n="peDevWb">白平衡基准</span></span>
+              <select id="pe-dev-wb" class="pe-select" style="flex:1;margin-left:8px">
+                <option value="camera" data-i18n="peDevWbCamera">相机原生</option>
+                <option value="auto" data-i18n="peDevWbAuto">自动</option>
+                <option value="daylight" data-i18n="peDevWbDaylight">日光 5200K</option>
+                <option value="manual" data-i18n="peDevWbManual">手动</option>
+              </select></div>
+            <div class="edit-slider-row"><span><i class="ph ph-sun-horizon"></i> <span data-i18n="peDevHl">高光恢复</span></span>
+              <select id="pe-dev-hl" class="pe-select" style="flex:1;margin-left:8px">
+                <option value="clip" data-i18n="peDevHlClip">裁切</option>
+                <option value="blend" data-i18n="peDevHlBlend">混合</option>
+                <option value="rebuild" data-i18n="peDevHlRebuild">重建（天空/窗户）</option>
+              </select></div>
+            <div style="font-size:11px;color:var(--text3);margin:2px 0 6px" data-i18n="peDevNote">RAW 原生解码：曝光/色温/色调滑杆在线性开发域生效</div>
+          </div>
           <div class="edit-slider-row"><span><i class="ph ph-contrast"></i> <span data-i18n="peContrast">对比度</span></span><input type="range" id="pe-contrast" min="0" max="20" value="10" step="1"><span class="edit-val" id="pe-contrast-val">1.0</span></div>
           <div class="edit-slider-row"><span><i class="ph ph-drop-half"></i> <span data-i18n="peSaturation">饱和度</span></span><input type="range" id="pe-saturation" min="0" max="20" value="10" step="1"><span class="edit-val" id="pe-saturation-val">1.0</span></div>
           <div class="edit-slider-row"><span><i class="ph ph-thermometer-simple"></i> <span data-i18n="peWarmth">色温</span></span><input type="range" id="pe-warmth" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-warmth-val">0.0</span></div>
