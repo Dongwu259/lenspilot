@@ -2257,3 +2257,23 @@ select.pex-input { flex:1; }
 .bex-remove { width:22px; height:22px; padding:0; border:none; border-radius:5px; flex-shrink:0;
   background:transparent; color:var(--text3); cursor:pointer; display:flex; align-items:center; justify-content:center; }
 .bex-remove:hover { background:rgba(229,72,77,.12); color:var(--red); }
+
+/* ── RAW 白平衡滑杆渐变（LR 式 蓝→黄 / 绿→品） ── */
+.edit-slider-row input[type="range"].pe-grad-wb { background: linear-gradient(90deg, #3b82f6 0%, #7db4f0 30%, #e8e8e8 62%, #ffc247 85%, #ff9d2e 100%); }
+.edit-slider-row input[type="range"].pe-grad-tint { background: linear-gradient(90deg, #43d17c 0%, #9bb8a6 42%, #d8d8d8 50%, #c9a0c4 60%, #d04ec0 100%); }
+.edit-slider-row input[type="range"]:disabled { opacity: .38; cursor: not-allowed; }
+
+/* ── 图表区整体折叠 ── */
+.pe-scopes-head { position: relative; }
+.pe-scopes-collapse { position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  background: none; border: none; color: rgba(255,255,255,.45); cursor: pointer;
+  font-size: 13px; padding: 2px 4px; border-radius: 4px; }
+.pe-scopes-collapse:hover { color: #fff; background: rgba(255,255,255,.08); }
+.pe-scopes.collapsed .pe-scope, .pe-scopes.collapsed .pe-scopes-hint { display: none; }
+.pe-scopes.collapsed { padding-bottom: 2px; }
+.pe-scopes.collapsed .pe-scopes-collapse i { transform: rotate(180deg); }
+
+/* ── 蒙版显示开关 ── */
+.pe-mask-show-row { margin: 4px 0 6px; }
+.pe-mask-show-row .pe-zone { flex: 1; }
+.pe-mask-show-row .pe-zone.active i { color: #ff5a5a; }

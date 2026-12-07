@@ -462,6 +462,34 @@ def raw_dimensions(path):
     return (info[0], info[1]) if info else None
 
 
+def as_shot_kelvin(path):
+    """照片 AsShot 物理色温（K）——camera_whitebalance R/B 乘子比反演，
+    daylight 预设（5200K）锚定 κ（同一做法先例：
+    photo_s_plugin_auto_tone pipeline._ashot_kelvin）。非 RAW/元数据缺失 → None。
+    用途：编辑器手动色温滑杆的初值（LR 的 Temp 滑杆就从 AsShot 起步）。"""
+    try:
+        camera, daylight = _raw_wb_meta(path)
+        if not camera or not daylight:
+            return None
+        from photo_s.adjust import _kelvin_rgb
+        c5200 = _kelvin_rgb(_WB_ANCHOR_K)
+        if min(c5200[0], c5200[2]) <= 0 or camera[0] == camera[2]:
+            return None
+        kappa = (daylight[0] / daylight[2]) / (c5200[0] / c5200[2])
+        target_br = (camera[2] / camera[0]) * kappa   # 等效 sRGB b/r（黑体单调，二分）
+        lo, hi = 1500.0, 20000.0
+        for _ in range(50):
+            mid = (lo + hi) / 2.0
+            c = _kelvin_rgb(mid)
+            if c[2] / c[0] < target_br:
+                lo = mid
+            else:
+                hi = mid
+        return round((lo + hi) / 2.0)
+    except Exception:
+        return None
+
+
 def clear_dev_cache(path=None):
     """清开发缓存。path 给定时只清该文件；否则全清。返回删除数。"""
     d = _cache_dir()

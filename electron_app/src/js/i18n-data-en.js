@@ -164,6 +164,7 @@ window.I18N_DATA.en = {
       peDevWbDaylight: 'Daylight 5200K', peDevWbManual: 'Manual', peDevHl: 'Highlight recovery', peDevHlClip: 'Clip',
       peDevHlBlend: 'Blend', peDevHlRebuild: 'Rebuild (sky/windows)',
       peDevNote: 'Native RAW decode: exposure / WB / tint sliders work in the linear develop space',
+      peMaskShow: 'Show overlay', peScopesFold: 'Collapse/expand all scopes',
       peSave: 'Save Edits', peExport: 'Export Edited',
       peSaved: 'Edits saved', peSaveFail: 'Save failed: ', peResetOk: 'Edits reset',
       peResetFail: 'Reset failed: ', peAutoApplied: 'Auto enhance applied', peAutoFail: 'Auto enhance failed: ',

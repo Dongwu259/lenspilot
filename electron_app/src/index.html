@@ -700,6 +700,7 @@
               <i class="ph ph-chart-bar"></i>
               <span class="pe-scopes-name" data-i18n="peScopes">图表</span>
               <span class="pe-scopes-hint" data-i18n="peScopesHint">右键：悬浮 / 吸附到左侧</span>
+              <button id="pe-scopes-collapse" class="pe-scopes-collapse" data-i18n-title="peScopesFold" title="折叠/展开全部图表"><i class="ph ph-caret-up"></i></button>
             </div>
             <div class="pe-scope open" id="pe-scope-hist" data-scope="hist">
               <div class="pe-scope-head" data-scope-head="hist" data-i18n-title="peScopeHeadTip" title="点击折叠/展开；右键可悬浮或吸附到左侧">
@@ -845,7 +846,7 @@
           <div class="pe-lr-wrap open" id="pe-lr-wrap"><div class="pe-lr-inner">
             <div class="pe-lr-import-row"><button id="pe-lr-import" class="btn btn-outline btn-sm" data-i18n-title="peLrImportTip" title="读取同目录 .xmp sidecar 中 Lightroom 的修改参数并映射到本编辑器"><i class="ph ph-file-code"></i> <span data-i18n="peLrImport">导入 LR 修改参数</span></button></div>
             <div class="edit-slider-row"><span><i class="ph ph-flower"></i> <span data-i18n="peVibrance">自然饱和度</span></span><input type="range" id="pe-vibrance" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-vibrance-val">0.0</span></div>
-            <div class="edit-slider-row"><span><i class="ph ph-eyedropper"></i> <span data-i18n="peWbTint">色调</span></span><input type="range" id="pe-wb-tint" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-wb-tint-val">0</span></div>
+            <div class="edit-slider-row"><span><i class="ph ph-eyedropper"></i> <span data-i18n="peWbTint">色调</span></span><input type="range" id="pe-wb-tint" class="pe-grad-tint" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-wb-tint-val">0</span></div>
             <div class="edit-slider-row"><span><i class="ph ph-crosshair"></i> <span data-i18n="peClarity">清晰度</span></span><input type="range" id="pe-clarity" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-clarity-val">0.0</span></div>
             <div class="edit-slider-row"><span><i class="ph ph-dots-nine"></i> <span data-i18n="peTexture">纹理</span></span><input type="range" id="pe-texture" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-texture-val">0.0</span></div>
             <div class="edit-slider-row"><span><i class="ph ph-cloud-fog"></i> <span data-i18n="peDehaze">去雾</span></span><input type="range" id="pe-dehaze" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-dehaze-val">0.0</span></div>
@@ -916,6 +917,9 @@
               <button class="pe-zone" data-mt="subject" data-i18n="peMaskSubject">主体</button>
               <button class="pe-zone" data-mt="background" data-i18n="peMaskBackground">背景</button>
             </div>
+            <div class="pe-mask-show-row">
+              <button id="pe-mask-show" class="pe-zone active" data-i18n-title="peMaskShow" title="显示/隐藏蒙版范围（红色叠加）"><i class="ph ph-eye"></i> <span data-i18n="peMaskShow">显示范围</span></button>
+            </div>
             <div class="pe-curve-hint hidden" id="pe-mask-hint"></div>
             <div class="hidden" id="pe-mask-editor">
               <div class="edit-slider-row"><span><i class="ph ph-gauge"></i> <span data-i18n="peMaskAmount">强度</span></span><input type="range" id="pe-ma-amount" min="0" max="20" value="10" step="1"><span class="edit-val" id="pe-ma-amount-val">1.0</span></div>
@@ -967,7 +971,7 @@
           </div></div>
           <div id="pe-section-end" class="hidden"></div>
           <div class="pe-section" data-i18n="pePsSection">高级调整 (PhotoS)</div>
-          <div class="edit-slider-row"><span><i class="ph ph-thermometer-simple"></i> <span data-i18n="peWbTemp">白平衡色温</span></span><input type="range" id="pe-wb-temp" min="0" max="10000" value="0" step="50"><span class="edit-val" id="pe-wb-temp-val">关</span></div>
+          <div class="edit-slider-row"><span><i class="ph ph-thermometer-simple"></i> <span data-i18n="peWbTemp">白平衡色温</span></span><input type="range" id="pe-wb-temp" class="pe-grad-wb" min="0" max="10000" value="0" step="50"><span class="edit-val" id="pe-wb-temp-val">关</span></div>
           <div class="edit-row"><span class="edit-label"><i class="ph ph-swatches"></i> <span data-i18n="peWbRef">灰卡取样</span></span>
             <button id="pe-wb-ref-btn" class="btn btn-outline btn-sm" data-i18n="pePickRef">选参考图</button>
             <span id="pe-wb-ref-name" class="edit-fname"></span>

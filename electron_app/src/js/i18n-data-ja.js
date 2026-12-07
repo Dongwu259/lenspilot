@@ -165,6 +165,7 @@ window.I18N_DATA.ja = {
       peDevWbDaylight: 'デイライト 5200K', peDevWbManual: 'マニュアル', peDevHl: 'ハイライト復元', peDevHlClip: 'クリップ',
       peDevHlBlend: 'ブレンド', peDevHlRebuild: '再構築（空/窓）',
       peDevNote: 'RAWネイティブ現像：露出/色温度/色调スライダーはリニア現像空間で働きます',
+      peMaskShow: '範囲表示', peScopesFold: '全スコープ折りたたみ/展開',
       peSave: '編集保存', peExport: '編集後出力',
       peSaved: '編集保存済', peSaveFail: '保存失敗: ', peResetOk: '編集リセット',
       peResetFail: 'リセット失敗: ', peAutoApplied: '自動補正適用', peAutoFail: '自動補正失敗: ',

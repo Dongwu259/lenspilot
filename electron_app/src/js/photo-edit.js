@@ -491,6 +491,11 @@ const PhotoEdit = {
     ['wb-temp','denoise','auto-exposure'].forEach(name => {
       $(`pe-${name}`).addEventListener('input', () => {
         $(`pe-${name}-val`).textContent = this._sliderVal(name);
+        // RAW：拖色温/色调滑杆 = 手动白平衡（LR 行为：动滑杆即切 manual）
+        if (this._isRaw && (name === 'wb-temp')) {
+          const sel = document.getElementById('pe-dev-wb');
+          if (sel && sel.value !== 'manual') { sel.value = 'manual'; }
+        }
         this._schedulePreview();
       });
     });
@@ -528,6 +533,11 @@ const PhotoEdit = {
      'cal-b-hue', 'cal-b-sat'].forEach(name => {
       $(`pe-${name}`).addEventListener('input', () => {
         $(`pe-${name}-val`).textContent = this._sliderVal(name);
+        // RAW：拖色调滑杆同样切手动白平衡
+        if (this._isRaw && name === 'wb-tint') {
+          const sel = document.getElementById('pe-dev-wb');
+          if (sel && sel.value !== 'manual') { sel.value = 'manual'; }
+        }
         this._schedulePreview();
       });
     });
@@ -583,6 +593,13 @@ const PhotoEdit = {
     $('pe-mask-add').querySelectorAll('[data-mt]').forEach(btn => {
       btn.addEventListener('click', () => this._maskAdd(btn.dataset.mt));
     });
+    // 蒙版范围显示开关（红色叠加），记忆上次状态
+    try { this._maskShow = localStorage.getItem('pe_mask_show') !== '0'; } catch (_) { this._maskShow = true; }
+    const maskShowBtn = document.getElementById('pe-mask-show');
+    if (maskShowBtn) {
+      maskShowBtn.classList.toggle('active', this._maskShow !== false);
+      maskShowBtn.addEventListener('click', () => this._maskToggleShow());
+    }
     $('pe-ma-amount').addEventListener('input', () => {
       const m = this._masks[this._maskSel];
       if (!m) return;
@@ -1295,6 +1312,22 @@ const PhotoEdit = {
     const host = document.querySelector('.pe-preview');
     if (!host) return;
 
+    // 图表区整体折叠/展开（记忆状态）
+    const scopesEl = document.getElementById('pe-scopes');
+    const foldBtn = document.getElementById('pe-scopes-collapse');
+    if (scopesEl && foldBtn) {
+      try {
+        if (localStorage.getItem('pe_scopes_collapsed') === '1') {
+          scopesEl.classList.add('collapsed');
+        }
+      } catch (_) {}
+      foldBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const on = scopesEl.classList.toggle('collapsed');
+        try { localStorage.setItem('pe_scopes_collapsed', on ? '1' : '0'); } catch (_) {}
+      });
+    }
+
     // 悬浮面板(每个图表一个，画布在 DOM 中原地迁移)
     this._scopeDefs.forEach(def => {
       const panel = document.createElement('div');
@@ -1682,27 +1715,38 @@ const PhotoEdit = {
         this._imgH = r.height;
         if (r.colorSpace) el.textContent = r.colorSpace + ' · ' + r.width + '×' + r.height;
       }
-      this._setRawUi(!!(r && r.raw));
+      this._setRawUi(!!(r && r.raw), r || {});
     } catch (_) { /* ignore */ }
   },
 
   // ── RAW 开发段 UI（原生解码徽章 + 参数组可见性 + 滑杆域路由） ──
 
-  _setRawUi(isRaw) {
+  _setRawUi(isRaw, info) {
+    const was = this._isRaw;
     this._isRaw = !!isRaw;
     const badge = document.getElementById('pe-raw-badge');
     if (badge) badge.classList.toggle('hidden', !this._isRaw);
     const grp = document.getElementById('pe-raw-group');
     if (grp) grp.hidden = !this._isRaw;
+    // RAW：色温滑杆初值 = AsShot 色温（LR 的 Temp 滑杆语义），并始终显示 K
+    if (this._isRaw && !was) {
+      this._asShotK = (info && info.asShotKelvin) || 5600;
+      const wt = document.getElementById('pe-wb-temp');
+      if (wt && (parseInt(wt.value, 10) || 0) === 0) {
+        wt.value = Math.max(2000, Math.min(12000, this._asShotK));
+        const l = document.getElementById('pe-wb-temp-val');
+        if (l) l.textContent = this._sliderVal('wb-temp');
+      }
+    }
+    if (!this._isRaw) this._asShotK = null;
     this._syncRawUi();
   },
 
   _syncRawUi() {
     if (!this._isRaw) return;
-    // RAW：warmth 是显示域参数（不参与开发域），置灰防"拖了没反应"；
-    // 色温/色调滑杆仅手动白平衡模式参与开发域计算，其余模式置灰
-    const manual = (document.getElementById('pe-dev-wb') || {}).value === 'manual';
-    [['pe-warmth', false], ['pe-wb-temp', manual], ['pe-wb-tint', manual]].forEach(([id, on]) => {
+    // RAW：色温/色调滑杆始终可拖（拖动自动切到手动白平衡）；warmth 是显示域
+    // 参数（不参与开发域），置灰防"拖了没反应"
+    [['pe-warmth', false], ['pe-wb-temp', true], ['pe-wb-tint', true]].forEach(([id, on]) => {
       const el = document.getElementById(id);
       if (el) el.disabled = !on;
     });
@@ -1714,7 +1758,11 @@ const PhotoEdit = {
     // name 兼容滑杆 id 后缀('wb-temp')与 edits 键('wb_temp') — 下划线统一转连字符
     const id = `pe-${name.replace(/_/g, '-')}`;
     const v = parseInt(document.getElementById(id).value);
-    if (name === 'wb-temp' || name === 'wb_temp') return v === 0 ? (t('peLogOff') || '关') : v + 'K';
+    if (name === 'wb-temp' || name === 'wb_temp') {
+      // RAW：滑杆即开发域色温，始终显示 K（无"关"态）
+      if (this._isRaw) return Math.round(v || 0) + 'K';
+      return v === 0 ? (t('peLogOff') || '关') : v + 'K';
+    }
     if (name === 'wb-tint' || name === 'wb_tint') return String(v);
     if (name === 'denoise') return String(v);
     if (name === 'auto-exposure' || name === 'auto_exposure') return v === 0 ? (t('peLogOff') || '关') : (v / 100).toFixed(2);
@@ -2704,6 +2752,9 @@ const PhotoEdit = {
       });
     };
 
+    // 显示开关（pe-mask-show）：关掉后不画任何叠加
+    if (!this._maskShow) { ctx.clearRect(0, 0, W, H); return; }
+
     if (this._maTmp) {
       if (this._maTmp.x1 != null) drawLinear(this._maTmp);
       else drawRadial(this._maTmp);
@@ -2711,11 +2762,63 @@ const PhotoEdit = {
     }
     const m = this._masks[this._maskSel];
     if (!m) return;
+    // 纯内容型蒙版（亮度/颜色/天空/主体/背景）：后端算红色叠加位图
+    const comps = (Array.isArray(m.components) && m.components.length)
+      ? m.components : [{ type: m.type, params: m.params || {} }];
+    if (comps.every(c => this._MASK_CONTENT_TYPES.has(c.type))) {
+      this._maskOverlayBitmap(m, ctx, W, H);
+      return;
+    }
     const geom = this._maskActiveGeom();
     if (!geom) return;
     if (geom.type === 'linear') drawLinear(geom.params || {});
     else if (geom.type === 'radial') drawRadial(geom.params || {});
     else if (geom.type === 'brush') drawBrush(geom);
+  },
+
+  _MASK_CONTENT_TYPES: new Set(['luminance', 'color', 'sky', 'subject', 'background']),
+  _maskBmpCache: new Map(),     // key → HTMLImageElement（LRU 8）
+  _maskBmpInflight: null,
+
+  _maskOverlayBitmap(m, ctx, W, H) {
+    const key = JSON.stringify([this._path, m, this._imgW, this._imgH]);
+    const cached = this._maskBmpCache.get(key);
+    if (cached) {
+      // LRU touch
+      this._maskBmpCache.delete(key);
+      this._maskBmpCache.set(key, cached);
+      ctx.drawImage(cached, 0, 0, W, H);
+      return;
+    }
+    if (this._maskBmpInflight === key) return;   // 请求在途，回包后重绘
+    this._maskBmpInflight = key;
+    window.api.sendCommand('mask_preview', { path: this._path, mask: m, max_side: 1024 })
+      .then((r) => {
+        if (this._maskBmpInflight !== key) return;   // 已切到别的蒙版/照片
+        this._maskBmpInflight = null;
+        const url = r && r.preview;
+        if (!url) return;
+        const img = new Image();
+        img.onload = () => {
+          this._maskBmpCache.set(key, img);
+          while (this._maskBmpCache.size > 8) {
+            this._maskBmpCache.delete(this._maskBmpCache.keys().next().value);
+          }
+          // 仅当仍是同一蒙版选中态才重绘
+          const cur = this._masks[this._maskSel];
+          if (cur === m) this._maskOverlayDraw();
+        };
+        img.src = url;
+      })
+      .catch(() => { this._maskBmpInflight = null; });
+  },
+
+  _maskToggleShow() {
+    this._maskShow = !this._maskShow;
+    try { localStorage.setItem('pe_mask_show', this._maskShow ? '1' : '0'); } catch (_) {}
+    const btn = document.getElementById('pe-mask-show');
+    if (btn) btn.classList.toggle('active', this._maskShow);
+    this._maskOverlayDraw();
   },
 
   // ── LR 修改参数导入（P2-1：XMP crs: 读取）──

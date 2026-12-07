@@ -164,6 +164,7 @@ window.I18N_DATA.zh = {
       peDevWbDaylight: '日光 5200K', peDevWbManual: '手动', peDevHl: '高光恢复', peDevHlClip: '裁切',
       peDevHlBlend: '混合', peDevHlRebuild: '重建（天空/窗户）',
       peDevNote: 'RAW 原生解码：曝光/色温/色调滑杆在线性开发域生效',
+      peMaskShow: '显示范围', peScopesFold: '折叠/展开全部图表',
       peSave: '保存编辑', peExport: '导出编辑后',
       peSaved: '编辑已保存', peSaveFail: '保存失败: ', peResetOk: '编辑已重置',
       peResetFail: '重置失败: ', peAutoApplied: '自动增强已应用', peAutoFail: '自动增强失败: ',

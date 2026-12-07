@@ -474,6 +474,7 @@ const ALLOWED_COMMANDS = new Set([
   'dedup_burst', 'apply_watermark',
   'export_photos', 'get_thumbnails',
   'get_edits', 'apply_edits', 'apply_edits_tile', 'save_edits', 'reset_edits', 'auto_enhance', 'get_image_info',
+  'mask_preview',
   'apply_preset_thumbnails',
   'batch_apply_edits', 'batch_export_edited', 'cancel_batch_task',
   'batch_apply_preset',

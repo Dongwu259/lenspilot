@@ -848,13 +848,21 @@ def handle_get_image_info(params):
     if raw_develop.AVAILABLE and raw_develop.is_raw(path):
         dims = raw_develop.raw_dimensions(path)
         if dims:
-            return {
+            info = {
                 'colorSpace': 'sRGB',
                 'width': dims[0],
                 'height': dims[1],
                 'exif': {},
                 'raw': True,
             }
+            # AsShot 色温：手动滑杆初值（LR 的 Temp 滑杆从 AsShot 起步）
+            try:
+                k = _as_shot_k_cached(path)
+                if k:
+                    info['asShotKelvin'] = k
+            except Exception:
+                pass
+            return info
     # 开发模块不可用时回退内嵌预览尺寸
     try:
         img = _load_image_rgb(path)
@@ -871,6 +879,81 @@ def handle_get_image_info(params):
         return info
     except Exception as e:
         return {'error': str(e)}
+
+
+# RAW 开发基线的 AsShot 色温记忆（手动滑杆初值）：(path, mtime, size) -> K
+_AS_SHOT_K_CACHE = {}
+# 蒙版范围预览 LRU（key 含 path 指纹 + 蒙版 JSON）
+_MASK_PREVIEW_CACHE = {}
+
+
+def _as_shot_k_cached(path):
+    try:
+        st = os.stat(path)
+        key = (os.path.abspath(path), int(st.st_mtime), st.st_size)
+    except OSError:
+        return None
+    if key not in _AS_SHOT_K_CACHE:
+        _AS_SHOT_K_CACHE[key] = raw_develop.as_shot_kelvin(path)
+    return _AS_SHOT_K_CACHE[key]
+
+
+@command("mask_preview", "editor",
+         "[编辑器] 蒙版范围预览：把一个蒙版（含多组件组合）算成红色叠加图，"
+         "供前端在画布上显示选中范围。内容型蒙版（主题/天空/背景/亮度/颜色）"
+         "同样支持。只读。",
+         params_schema={"type": "object", "properties": {
+             "path": {"type": "string", "description": "照片绝对路径"},
+             "mask": {"type": "object", "description": "蒙版 dict（components 组合，与 edits.masks 元素同构）"},
+             "max_side": {"type": "integer", "description": "预览长边，默认 1024"}},
+          "required": ["path", "mask"], "additionalProperties": False},
+         agent_tool=False, workfolder_paths=["path"])
+def handle_mask_preview(params):
+    from local_masks import _mask_array
+    path = params.get("path", "")
+    mask = params.get("mask") or {}
+    if not path or not os.path.exists(path):
+        return {"error": "Invalid path"}
+    try:
+        max_side = max(256, min(2048, int(params.get("max_side") or 1024)))
+    except (TypeError, ValueError):
+        max_side = 1024
+    mtime, size = _pv_file_fingerprint(path)
+    key = (path, mtime, size, max_side,
+           json.dumps(mask, sort_keys=True, default=str))
+    with _pv_lock:
+        cached = _MASK_PREVIEW_CACHE.pop(key, None)
+        if cached is not None:
+            _MASK_PREVIEW_CACHE[key] = cached  # LRU touch
+            return {"preview": cached}
+    try:
+        # 解码走开发段基线（RAW），与最终 apply_masks 所见一致
+        img, _sw, _sh = _load_edit_base(path, load_edits(path), max_side=max_side)
+        if img is None:
+            return {"error": "Failed to load image"}
+        img = img.convert("RGB")
+        w, h = img.size
+        rgb01 = np.asarray(img, np.float32) / 255.0
+        mask_arr = _mask_array(h, w, mask, rgb01, pil_img=img)
+        if mask_arr is None:
+            return {"preview": ""}
+        if bool(mask.get("invert")):
+            mask_arr = 1.0 - mask_arr
+        arr = np.asarray(img, np.float32)
+        strength = 0.45 * np.clip(mask_arr, 0.0, 1.0)[..., None]
+        red = np.array([255.0, 64.0, 64.0], np.float32)
+        out = arr * (1.0 - strength) + red * strength
+        ov = Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGB")
+        buf = io.BytesIO()
+        ov.save(buf, format="JPEG", quality=80)
+        data = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+        with _pv_lock:
+            _MASK_PREVIEW_CACHE[key] = data
+            while len(_MASK_PREVIEW_CACHE) > 8:
+                _MASK_PREVIEW_CACHE.pop(next(iter(_MASK_PREVIEW_CACHE)))
+        return {"preview": data}
+    except Exception as e:
+        return {"error": str(e)}
 
 
 # ── Batch export (LR 式批量导出) ──
