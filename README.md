@@ -84,6 +84,7 @@ python smoke_test/test_grade_edits.py           # HSL/分级/暗角/颗粒 生�
 python smoke_test/test_digital_employee.py      # 数字员工管线（脱离 Electron）
 python smoke_test/test_command_consistency.py   # 前端命令 ⊆ IPC 白名单 ⊆ 后端注册
 python smoke_test/test_backend_resilience.py    # 跨设备健壮性：无 USERNAME 兜底 / GPU→CPU 回退 / 加载失败分类 / 中文路径 / 下载截断 / 旧版评分缓存失效
+python smoke_test/test_heatmap_onnx.py          # CPU 版热力图：特征图输出按 名字/形状 查找 + Score-CAM 真实出图
 node smoke_test/test_python_service.js          # Electron↔Python 进程管理：环境变量白名单 / 中文往返 / 重启（不需要 Electron）
 python smoke_test/test_update_channel.py         # 应用内更新链路静态一致性：下载器白名单 / 页面不走 base64 / 主进程模块进打包清单 / 两条 CSP
 electron_app/node_modules/electron/dist/electron.exe smoke_test/test_update_download.js   # 更新包的主进程下载器：跳转 / 截断 / 校验不符 / 超时 / 并发 / >402MB 大文件

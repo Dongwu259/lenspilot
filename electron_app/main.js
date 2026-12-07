@@ -757,7 +757,9 @@ app.whenReady().then(async () => {
           // The in-app updater downloads in the main process (update_downloader.js),
           // so the page itself only ever talks to the studio server.
           "connect-src 'self' https://studio.dwphoto.top; " +
-          "media-src 'self'; " +
+          // data: = 通知提示音（app.js 内联 WAV data: URL）。此行与 index.html
+          // 的同名指令逐 token 一致——两条 CSP 取交集，漏一条等于没放开。
+          "media-src 'self' https://studio.dwphoto.top data:; " +
           "frame-src 'none';"
         ],
       },

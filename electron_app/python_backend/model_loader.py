@@ -1090,12 +1090,33 @@ def _denormalize_score(raw):
     return score
 
 
-def _onnx_has_layer4():
-    """True if the loaded ONNX session exposes a 'layer4' output (by name)."""
+def _onnx_cam_output_index():
+    """Index of the ONNX output holding the backbone layer4 feature map
+    (C=512, h, w) — the Score-CAM activation source.
+
+    The unified export names it 'layer4'; the single-task CPU export carries
+    the same tensor as 'relu_16'. Anything else is matched by shape (4-D with
+    512 channels), mirroring extract_context_feature().
+    """
     try:
-        return any(o.name == 'layer4' for o in _model.get_outputs())
+        outputs = _model.get_outputs()
+        for key in ('layer4', 'relu_16'):  # unified / single-task output name
+            for i, o in enumerate(outputs):
+                if o.name == key:
+                    return i
+        for i, o in enumerate(outputs):
+            shape = list(o.shape or [])
+            if len(shape) == 4 and shape[1] == 512:
+                return i
     except Exception:
-        return False
+        pass
+    return -1
+
+
+def _onnx_has_layer4():
+    """True if the loaded ONNX session exposes a CAM-usable layer4 feature map
+    (by known output name or 512-channel shape)."""
+    return _model is not None and _onnx_cam_output_index() >= 0
 
 
 def _find_output_index(name):
@@ -1119,8 +1140,10 @@ def _cam_onnx(arr):
     inp_name = _model.get_inputs()[0].name
     outs = _model.run(None, {inp_name: arr})
     score = _denormalize_score(float(outs[0][0][0]))
-    l4_idx = _find_output_index('layer4')
-    if l4_idx < 0:
+    l4_idx = _onnx_cam_output_index()
+    if l4_idx < 0 or l4_idx >= len(outs):
+        return None, score
+    if not (isinstance(outs[l4_idx], _np.ndarray) and outs[l4_idx].ndim == 4 and outs[l4_idx].shape[1] >= 1):
         return None, score
     act = outs[l4_idx][0]                       # (C, h, w)
     C, h, w = act.shape
@@ -1228,7 +1251,7 @@ def make_heatmap(img_path):
 
     Overlays the CAM (red = important to the score) on the source image at a
     modest resolution. Returns the heatmap file path, or '' if the model can't
-    produce a CAM (e.g. legacy ONNX without layer4 output).
+    produce a CAM (e.g. ONNX export without a layer4/relu_16 feature output).
     """
     import hashlib
     import numpy as _np
@@ -1244,13 +1267,14 @@ def make_heatmap(img_path):
 
         if _backend == 'onnx':
             if not _onnx_has_layer4():
-                # Warn once per session — this means the ONNX model was exported
-                # without the layer4 output needed for Score-CAM heatmaps.
+                # Warn once per session — this ONNX export carries neither a
+                # 'layer4'/'relu_16' output nor any 512-channel feature map,
+                # so Score-CAM has nothing to work from.
                 if not getattr(make_heatmap, '_layer4_warned', False):
                     make_heatmap._layer4_warned = True
                     try:
                         from service import send_log
-                        send_log("热力图不可用：ONNX 模型缺少 layer4 输出（需重新导出模型）", "warn")
+                        send_log("热力图不可用：ONNX 模型缺少特征图输出（layer4/relu_16）", "warn")
                     except Exception:
                         pass
                 return ''

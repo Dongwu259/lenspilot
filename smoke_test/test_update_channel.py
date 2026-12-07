@@ -84,27 +84,32 @@ for f in ROOT_FILES:
               f"{f} require('./{m}') → {base} 已进两份打包清单")
 
 
-def connect_src(text, what):
+def csp_directive(text, directive, what):
     # 指令到分号为止（main.js 里是 JS 字符串拼接，meta 里是 meta 的结尾引号）
-    m = re.search(r"connect-src([^;\"]*)", text)
+    m = re.search(rf"{directive}([^;\"]*)", text)
     if not m:
-        sys.exit(f"{what}: 找不到 connect-src")
+        sys.exit(f"{what}: 找不到 {directive}")
     return m.group(1).split()
 
 
-print("── 4. 两条 CSP 的 connect-src 一致")
+print("── 4. 两条 CSP 的关键指令逐 token 一致（交集生效，漏一条等于没放开）")
 m = re.search(r"'Content-Security-Policy': \[(.*?)\]\s*,?\s*\}", main, re.S)
 if not m:
     sys.exit("main.js: 找不到注入的 Content-Security-Policy")
-main_hosts = connect_src(m.group(1), "main.js")
-meta_hosts = connect_src(read("src/index.html"), "index.html")
-print(f"  main.js connect-src    : {' '.join(main_hosts)}")
-print(f"  index.html connect-src : {' '.join(meta_hosts)}")
-only_main = set(main_hosts) - set(meta_hosts)
-only_meta = set(meta_hosts) - set(main_hosts) - {"http://127.0.0.1:*"}
-check(not only_main, f"main.js 独有的主机（实际不生效）: {sorted(only_main) or '无'}")
-check(not only_meta, f"index.html 独有的主机（实际不生效）: {sorted(only_meta) or '无'}")
-check("https://studio.dwphoto.top" in main_hosts, "页面仍可读 version.json（studio.dwphoto.top）")
+meta_csp = read("src/index.html")
+for directive in ("connect-src", "media-src"):
+    main_toks = csp_directive(m.group(1), directive, "main.js")
+    meta_toks = csp_directive(meta_csp, directive, "index.html")
+    print(f"  main.js {directive:<11} : {' '.join(main_toks)}")
+    print(f"  index.html {directive:<11} : {' '.join(meta_toks)}")
+    only_main = set(main_toks) - set(meta_toks)
+    only_meta = set(meta_toks) - set(main_toks) - ({"http://127.0.0.1:*"} if directive == "connect-src" else set())
+    check(not only_main, f"{directive}: main.js 独有的源（实际不生效）: {sorted(only_main) or '无'}")
+    check(not only_meta, f"{directive}: index.html 独有的源（实际不生效）: {sorted(only_meta) or '无'}")
+main_connect = csp_directive(m.group(1), "connect-src", "main.js")
+check("https://studio.dwphoto.top" in main_connect, "页面仍可读 version.json（studio.dwphoto.top）")
+check("data:" in csp_directive(m.group(1), "media-src", "main.js"),
+      "通知提示音可用（media-src 放行 data: WAV）")
 
 print("\n  " + ("全部通过 [OK]" if not FAILED else f"存在失败 [FAIL] x{len(FAILED)}"))
 sys.exit(1 if FAILED else 0)
