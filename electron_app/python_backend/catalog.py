@@ -1,0 +1,749 @@
+"""catalog.py — DAM 目录命令层（0.10.0）
+
+导入/增量重扫/重连/取消、目录浏览与搜索、个人星级/色标/旗标/关键词、
+收藏夹与智能收藏。元数据落 <userData>/catalog.db，并按需合并写回 XMP
+sidecar（保留 crs: 修图参数）。不删除、不移动任何照片文件。
+
+进度事件：catalog_import_progress / catalog_import_done
+取消：catalog_cancel_import（置位后当前导入尽快停下，且不把未扫到的照片标离线）
+"""
+
+import os
+import threading
+import time
+
+import command_registry
+from command_registry import command
+from service import send_event, send_log
+
+import catalog_db as db
+import catalog_meta
+import xmp_meta
+from utils import IMAGE_EXTS, RAW_EXTS
+
+_SKIP_DIRS = {".lenspilot", "_duplicates", "优秀照片", "_exported", "_watermarked"}
+_LABELS = {"red", "yellow", "green", "blue", "purple"}
+_import_lock = threading.Lock()
+_cancel = threading.Event()
+
+
+# ── 内部工具 ────────────────────────────────────────────────────────────────
+
+def _list_images(root):
+    out = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(
+            d for d in dirnames if d not in _SKIP_DIRS and not d.startswith("."))
+        for name in filenames:
+            if name.startswith("."):
+                continue
+            if os.path.splitext(name)[1].lower() in IMAGE_EXTS:
+                out.append(os.path.join(dirpath, name))
+    return out
+
+
+def _rel_dir(root, path):
+    rel = os.path.relpath(os.path.dirname(path), root)
+    return "" if rel == "." else rel.replace(os.sep, "/")
+
+
+def _id_list(params):
+    ids = params.get("photo_ids")
+    if not ids and params.get("photo_id") is not None:
+        ids = [params.get("photo_id")]
+    try:
+        return [int(x) for x in (ids or [])]
+    except (TypeError, ValueError):
+        raise ValueError("photo_ids 非法")
+
+
+def _xmp_seed(path, cache):
+    key = os.path.normcase(os.path.splitext(path)[0])
+    if key not in cache:
+        cache[key] = xmp_meta.read_meta(path)
+    meta = cache[key]
+    if not meta or meta.get("error"):
+        return {}
+    out = {}
+    rating = meta.get("rating")
+    if rating is not None:
+        if rating < 0:
+            out["flag"] = -1
+        else:
+            out["rating"] = max(0, min(5, int(rating)))
+    if meta.get("label"):
+        out["label"] = meta["label"]
+    if meta.get("keywords"):
+        out["keywords"] = meta["keywords"]
+    return out
+
+
+def _progress(root_id, phase, done, total, added=0, updated=0, skipped=0,
+              offline=0, path=None, canceled=False):
+    send_event("catalog_import_progress", {
+        "root_id": root_id, "phase": phase, "done": done, "total": total,
+        "added": added, "updated": updated, "skipped": skipped,
+        "offline": offline, "path": path, "canceled": bool(canceled),
+    })
+
+
+def _scan_root(root_id, root_path, seed_ratings=None):
+    """增量扫描一个 root。返回计数字典；取消时不做离线标记。"""
+    _cancel.clear()
+    files = _list_images(root_path)
+    total = len(files)
+    existing = db.photo_scan_state(root_id)
+    seen = set()
+    added = updated = skipped = 0
+    failed = 0
+    rows = []
+    xmp_cache = {}
+    canceled = False
+    _progress(root_id, "scan", 0, total, path=root_path)
+
+    for i, path in enumerate(files, 1):
+        if _cancel.is_set():
+            canceled = True
+            break
+        try:
+            st = os.stat(path)
+        except OSError:
+            failed += 1
+            continue
+        key = os.path.normcase(path)
+        seen.add(key)
+        prev = existing.get(key)
+        if prev and int(prev["size"]) == int(st.st_size) \
+                and int(prev["mtime"]) == int(st.st_mtime) and prev["online"]:
+            skipped += 1
+            continue
+        meta = catalog_meta.read_metadata(path)
+        row = {
+            "path": db.norm_path(path),
+            "name": os.path.basename(path),
+            "rel_dir": _rel_dir(root_path, path),
+            "ext": os.path.splitext(path)[1].lower(),
+            "size": int(st.st_size),
+            "mtime": int(st.st_mtime),
+            "is_raw": os.path.splitext(path)[1].lower() in RAW_EXTS,
+            "width": meta.get("width"), "height": meta.get("height"),
+            "camera": meta.get("camera"), "lens": meta.get("lens"),
+            "iso": meta.get("iso"), "aperture": meta.get("aperture"),
+            "shutter": meta.get("shutter"), "focal_length": meta.get("focal_length"),
+            "date_taken": meta.get("date_taken"), "date_src": meta.get("date_src"),
+            "_new": prev is None,
+        }
+        if prev is None:
+            seed = _xmp_seed(path, xmp_cache)
+            if seed:
+                row.update(seed)
+                row["_xmp_seeded"] = True
+            added += 1
+        else:
+            updated += 1
+        rows.append(row)
+        if len(rows) >= 25:
+            db.photo_upsert_batch(root_id, rows)
+            rows = []
+        if i % 25 == 0 or i == total:
+            _progress(root_id, "scan", i, total, added, updated, skipped,
+                      path=os.path.basename(path))
+
+    if rows:
+        db.photo_upsert_batch(root_id, rows)
+
+    offline = 0
+    if not canceled:
+        missing = [v["id"] for k, v in existing.items() if k not in seen]
+        if missing:
+            db.photo_mark_offline(missing)
+            offline = len(missing)
+
+    db.root_update(root_id, last_scan_at=int(time.time()), online=True)
+    _apply_seed_ratings(root_path, seed_ratings)
+    result = {
+        "total": total, "added": added, "updated": updated, "skipped": skipped,
+        "offline": offline, "failed": failed, "canceled": canceled,
+    }
+    _progress(root_id, "done", total, total,
+              added, updated, skipped, offline, canceled=canceled)
+    send_event("catalog_import_done", {"root_id": root_id, **result})
+    return result
+
+
+def _apply_seed_ratings(root_path, seed_ratings):
+    """把前端 Workbench 里已有的个人星级灌进新目录（只填空值）。"""
+    if not isinstance(seed_ratings, dict) or not seed_ratings:
+        return 0
+    root_low = os.path.normcase(db.norm_path(root_path)) + os.sep
+    n = 0
+    for path, rating in list(seed_ratings.items())[:20000]:
+        try:
+            rating = int(rating)
+        except (TypeError, ValueError):
+            continue
+        if rating < 1 or rating > 5:
+            continue
+        try:
+            if not os.path.normcase(db.norm_path(path)).startswith(root_low):
+                continue
+        except Exception:
+            continue
+        item = db.photo_get_by_path(path)
+        if item and not item["rating"] and not item["meta_updated_at"]:
+            db.photo_seed_meta(item["id"], rating=rating)
+            n += 1
+    return n
+
+
+def _require_root(root_id):
+    root = db.root_get(int(root_id))
+    if not root:
+        raise ValueError(f"目录不存在: {root_id}")
+    return root
+
+
+def _norm_label(label):
+    label = (label or "").strip()
+    if not label:
+        return ""
+    if label.lower() not in _LABELS:
+        raise ValueError(f"色标非法: {label}")
+    return label[:1].upper() + label[1:].lower()
+
+
+def _write_xmp(item):
+    return xmp_meta.write_meta(
+        item["path"], rating=item.get("rating"), label=item.get("label") or "",
+        keywords=item.get("keywords") or [], flag=item.get("flag") or 0)
+
+
+def _sync_siblings(item):
+    """RAW+JPEG 同 stem 共用 sidecar：把元数据同步到兄弟行（不重复写 XMP）。"""
+    try:
+        siblings = db.photos_sharing_stem(item["path"])
+    except Exception:
+        return 0
+    n = 0
+    for s in siblings:
+        if s["id"] == item["id"]:
+            continue
+        db.photo_update_meta(
+            s["id"], rating=item.get("rating"), label=item.get("label") or "",
+            flag=item.get("flag") or 0, keywords=item.get("keywords") or [])
+        n += 1
+    return n
+
+
+# ── 导入 / 重扫 / 重连 ──────────────────────────────────────────────────────
+
+@command("catalog_add_root", "catalog",
+         "[目录] 把一个文件夹加入照片目录并增量索引（递归，读 EXIF/XMP，不移动文件）。",
+         params_schema={"type": "object", "properties": {
+             "path": {"type": "string"},
+             "seed_ratings": {"type": "object",
+                              "description": "可选 {path: 1..5}，前端 Workbench 已有星级"}},
+             "required": ["path"]})
+def handle_catalog_add_root(params):
+    path = (params.get("path") or "").strip()
+    if not path or not os.path.isdir(path):
+        raise ValueError(f"文件夹不存在: {path}")
+    path = db.norm_path(path)
+    other = db.root_overlap(path)
+    if other:
+        if os.path.normcase(other["path"]) == os.path.normcase(path):
+            return handle_catalog_rescan_root({"root_id": other["id"],
+                                               "seed_ratings": params.get("seed_ratings")})
+        raise ValueError(f"该文件夹与已有目录重叠: {other['path']}")
+    if not _import_lock.acquire(blocking=False):
+        raise ValueError("已有导入任务在运行，请稍候")
+    try:
+        root_id, created = db.root_add(path)
+        result = _scan_root(root_id, path, params.get("seed_ratings"))
+        send_log(f"[目录] 导入 {path}: 新增 {result['added']} / 更新 {result['updated']} "
+                 f"/ 跳过 {result['skipped']} / 离线 {result['offline']}", "success")
+        return {"ok": True, "root_id": root_id, "created": created,
+                "path": path, **result}
+    finally:
+        _import_lock.release()
+
+
+@command("catalog_rescan_root", "catalog",
+         "[目录] 增量重扫一个目录 root（mtime+size 未变的文件跳过；消失的标离线）。",
+         params_schema={"type": "object", "properties": {
+             "root_id": {"type": "integer"}, "seed_ratings": {"type": "object"}},
+             "required": ["root_id"]})
+def handle_catalog_rescan_root(params):
+    root = _require_root(params.get("root_id"))
+    if not os.path.isdir(root["path"]):
+        db.root_update(root["id"], online=False)
+        raise ValueError(f"目录路径不存在: {root['path']}")
+    if not _import_lock.acquire(blocking=False):
+        raise ValueError("已有导入任务在运行，请稍候")
+    try:
+        result = _scan_root(root["id"], root["path"], params.get("seed_ratings"))
+        return {"ok": True, "root_id": root["id"], "path": root["path"], **result}
+    finally:
+        _import_lock.release()
+
+
+@command("catalog_cancel_import", "catalog",
+         "[目录] 取消正在运行的导入/重扫（已扫到的保留，不做离线标记）。",
+         params_schema={"type": "object", "properties": {}})
+def handle_catalog_cancel_import(params):
+    _cancel.set()
+    return {"ok": True, "canceled": True}
+
+
+@command("catalog_relink_root", "catalog",
+         "[目录] 文件夹移动/改名后重连：把 root 指到新路径并修正所有照片路径。",
+         params_schema={"type": "object", "properties": {
+             "root_id": {"type": "integer"}, "new_path": {"type": "string"}},
+             "required": ["root_id", "new_path"]})
+def handle_catalog_relink_root(params):
+    root = _require_root(params.get("root_id"))
+    new_path = (params.get("new_path") or "").strip()
+    if not new_path or not os.path.isdir(new_path):
+        raise ValueError(f"新文件夹不存在: {new_path}")
+    new_path = db.norm_path(new_path)
+    other = db.root_overlap(new_path)
+    if other and other["id"] != root["id"]:
+        raise ValueError(f"新路径与已有目录重叠: {other['path']}")
+    if not _import_lock.acquire(blocking=False):
+        raise ValueError("已有导入任务在运行，请稍候")
+    try:
+        mapping = {}
+        for row in db.photos_under_root(root["id"]):
+            rel = row["rel_dir"].replace("/", os.sep)
+            candidate = os.path.join(new_path, rel, row["name"]) if rel \
+                else os.path.join(new_path, row["name"])
+            if os.path.isfile(candidate):
+                mapping[row["id"]] = candidate
+        db.root_update(root["id"], path=new_path)
+        db.photo_update_paths(mapping)
+        result = _scan_root(root["id"], new_path)
+        send_log(f"[目录] 重连 {root['path']} → {new_path}: 修正 {len(mapping)} 张", "success")
+        return {"ok": True, "root_id": root["id"], "relinked": len(mapping),
+                "old_path": root["path"], "new_path": new_path, **result}
+    finally:
+        _import_lock.release()
+
+
+def _sidecars(path):
+    """同一照片的 sidecar 候选：<stem>.xmp / <name>.<ext>.xmp / .edit.json / .vcopies.json。"""
+    stem = os.path.splitext(path)[0]
+    return [stem + ".xmp", path + ".xmp", stem + ".edit.json",
+            stem + ".vcopies.json"]
+
+
+@command("catalog_rename_photo", "catalog",
+         "[目录] 重命名照片文件（同目录，连同类 sidecar 一起改名），目录记录保持不断链。",
+         params_schema={"type": "object", "properties": {
+             "photo_id": {"type": "integer"}, "new_name": {"type": "string"}},
+             "required": ["photo_id", "new_name"]}, destructive=True)
+def handle_catalog_rename_photo(params):
+    pid = params.get("photo_id")
+    if pid is None:
+        raise ValueError("photo_id required")
+    item = db.photo_get(int(pid))
+    if not item:
+        raise ValueError(f"照片不在目录中: {pid}")
+    old_path = item["path"]
+    if not os.path.isfile(old_path):
+        raise ValueError(f"文件不存在（可能已离线）: {old_path}")
+    new_name = (params.get("new_name") or "").strip()
+    if not new_name or new_name in (".", "..") \
+            or os.path.basename(new_name) != new_name \
+            or "\\" in new_name or "/" in new_name:
+        raise ValueError("文件名非法")
+    ext = os.path.splitext(new_name)[1].lower()
+    if ext not in IMAGE_EXTS:
+        raise ValueError(f"不支持的图片扩展名: {ext}")
+    directory = os.path.dirname(old_path)
+    new_path = db.norm_path(os.path.join(directory, new_name))
+    if os.path.normcase(new_path) == os.path.normcase(old_path):
+        return {"ok": True, "photo": item, "sidecars": [], "errors": []}
+    if os.path.exists(new_path):
+        raise ValueError(f"目标文件已存在: {new_name}")
+
+    old_sidecars = _sidecars(old_path)
+    new_sidecars = _sidecars(new_path)
+    os.rename(old_path, new_path)
+    moved, errors = [], []
+    for src, dst in zip(old_sidecars, new_sidecars):
+        if not os.path.isfile(src):
+            continue
+        if os.path.exists(dst):
+            errors.append({"sidecar": src, "error": "目标 sidecar 已存在，未覆盖"})
+            continue
+        try:
+            os.replace(src, dst)
+            moved.append(dst)
+        except Exception as e:
+            errors.append({"sidecar": src, "error": str(e)})
+    st = os.stat(new_path)
+    try:
+        from photo_scorer import invalidate_dir_cache
+        invalidate_dir_cache(old_path, new_path)
+    except Exception:
+        pass
+    photo = db.photo_update_path_meta(
+        int(pid), new_path, new_name, ext, st.st_size, int(st.st_mtime),
+        ext in RAW_EXTS)
+    send_log(f"[目录] 重命名 {os.path.basename(old_path)} → {new_name}", "info")
+    return {"ok": True, "photo": photo, "sidecars": moved, "errors": errors}
+
+
+@command("catalog_delete_photos", "catalog",
+         "[目录] 删除磁盘照片文件（连带 sidecar）并从目录移除；不可恢复。",
+         params_schema={"type": "object", "properties": {
+             "photo_ids": {"type": "array", "items": {"type": "integer"}}},
+             "required": ["photo_ids"]}, destructive=True)
+def handle_catalog_delete_photos(params):
+    ids = _id_list(params)
+    if not ids:
+        raise ValueError("photo_ids required")
+    deleted, errors, mutated = 0, [], []
+    for pid in ids:
+        item = db.photo_get(pid)
+        if not item:
+            errors.append({"id": pid, "error": "not found"})
+            continue
+        path = item["path"]
+        try:
+            if os.path.isfile(path):
+                os.remove(path)
+            for sc in _sidecars(path):
+                if os.path.isfile(sc):
+                    try:
+                        os.remove(sc)
+                    except Exception as e:
+                        errors.append({"path": sc, "error": str(e)})
+            mutated.append(path)
+            db.photo_delete([pid])
+            deleted += 1
+        except Exception as e:
+            errors.append({"id": pid, "path": path, "error": str(e)})
+    try:
+        from photo_scorer import invalidate_dir_cache
+        invalidate_dir_cache(*mutated)
+    except Exception:
+        pass
+    send_log(f"[目录] 删除照片 {deleted} 张", "warn")
+    return {"ok": True, "deleted": deleted, "errors": errors}
+
+
+@command("catalog_remove_root", "catalog",
+         "[目录] 从目录移除一个 root（只删目录索引与元数据，绝不删除照片文件）。",
+         params_schema={"type": "object", "properties": {
+             "root_id": {"type": "integer"}}, "required": ["root_id"]},
+         destructive=True)
+def handle_catalog_remove_root(params):
+    root = _require_root(params.get("root_id"))
+    if not _import_lock.acquire(blocking=False):
+        raise ValueError("导入任务运行中，请先取消或等待完成")
+    try:
+        db.root_remove(root["id"])
+    finally:
+        _import_lock.release()
+    send_log(f"[目录] 已移除 {root['path']}（照片文件未动）", "warn")
+    return {"ok": True, "root_id": root["id"], "path": root["path"]}
+
+
+# ── 浏览 / 搜索 ─────────────────────────────────────────────────────────────
+
+@command("catalog_roots", "catalog",
+         "[目录] 列出全部 root 及照片数/在线数。",
+         params_schema={"type": "object", "properties": {}})
+def handle_catalog_roots(params):
+    roots = db.root_list()
+    for r in roots:
+        online = os.path.isdir(r["path"])
+        if bool(r.get("online")) != online:
+            db.root_update(r["id"], online=online)
+        r["online"] = online
+    return {"ok": True, "roots": roots}
+
+
+@command("catalog_folders", "catalog",
+         "[目录] 一个 root 下的文件夹树计数（rel_dir + count）。",
+         params_schema={"type": "object", "properties": {
+             "root_id": {"type": "integer"}}})
+def handle_catalog_folders(params):
+    return {"ok": True,
+            "folders": db.folders(params.get("root_id"), online_only=True)}
+
+
+@command("catalog_photos", "catalog",
+         "[目录] 目录列表/搜索：root/文件夹/收藏夹/关键词/星级/色标/旗标/文本 + 分页排序。",
+         params_schema={"type": "object", "properties": {
+             "root_id": {"type": "integer"}, "folder": {"type": "string"},
+             "collection_id": {"type": "integer"},
+             "smart_collection_id": {"type": "integer"},
+             "keyword": {"type": "string"}, "rating_min": {"type": "integer"},
+             "rating_eq": {"type": "integer"}, "label": {"type": "string"},
+             "flag": {"type": "string"}, "query": {"type": "string"},
+             "include_offline": {"type": "boolean"},
+             "sort": {"type": "string"}, "desc": {"type": "boolean"},
+             "limit": {"type": "integer"}, "offset": {"type": "integer"}}})
+def handle_catalog_photos(params):
+    smart_id = params.get("smart_collection_id")
+    smart = None
+    if smart_id:
+        smart = db.smart_get(int(smart_id))
+        if not smart:
+            raise ValueError(f"智能收藏不存在: {smart_id}")
+    merged = dict(smart["query"]) if smart else {}
+    for key in ("root_id", "folder", "collection_id", "keyword", "rating_min",
+                "rating_eq", "label", "flag", "query", "include_offline"):
+        if params.get(key) not in (None, ""):
+            merged[key] = params[key]
+    sort = params.get("sort") or merged.get("sort") or "date"
+    desc = params.get("desc")
+    if desc is None:
+        desc = merged.get("desc")
+    if desc is None:
+        desc = sort in ("date", "imported", "rating")
+    flag = merged.get("flag")
+    if isinstance(flag, str):
+        flag = {"pick": 1, "keep": 1, "reject": -1, "none": 0, "": None}.get(
+            flag.lower(), None)
+    res = db.photo_query(
+        root_id=merged.get("root_id"),
+        rel_dir=merged.get("folder"),
+        collection_id=merged.get("collection_id"),
+        keyword=merged.get("keyword"),
+        rating_min=merged.get("rating_min"),
+        rating_eq=merged.get("rating_eq"),
+        label=merged.get("label"),
+        flag=flag,
+        online_only=not bool(merged.get("include_offline")),
+        text=merged.get("query"),
+        sort=sort, desc=bool(desc),
+        limit=params.get("limit") or 200,
+        offset=params.get("offset") or 0,
+    )
+    res["ok"] = True
+    return res
+
+
+@command("catalog_photo", "catalog",
+         "[目录] 单张照片完整目录记录（含关键词与所属收藏夹）。",
+         params_schema={"type": "object", "properties": {
+             "photo_id": {"type": "integer"}}, "required": ["photo_id"]})
+def handle_catalog_photo(params):
+    pid = params.get("photo_id")
+    if pid is None:
+        raise ValueError("photo_id required")
+    item = db.photo_get(int(pid))
+    if not item:
+        raise ValueError(f"照片不在目录中: {pid}")
+    return {"ok": True, "photo": item}
+
+
+@command("catalog_keywords", "catalog",
+         "[目录] 关键词列表与使用次数（可按 root 过滤）。",
+         params_schema={"type": "object", "properties": {
+             "root_id": {"type": "integer"}}})
+def handle_catalog_keywords(params):
+    return {"ok": True, "keywords": db.keyword_list(params.get("root_id"))}
+
+
+@command("catalog_stats", "catalog",
+         "[目录] 目录统计（照片/在线/root/关键词/收藏夹数量）。",
+         params_schema={"type": "object", "properties": {}})
+def handle_catalog_stats(params):
+    return {"ok": True, "stats": db.stats()}
+
+
+# ── 元数据 ─────────────────────────────────────────────────────────────────
+
+@command("catalog_set_meta", "catalog",
+         "[目录] 批量设置个人星级/色标/旗标/关键词，并合并写回 XMP（保留 crs:）。",
+         params_schema={"type": "object", "properties": {
+             "photo_ids": {"type": "array", "items": {"type": "integer"}},
+             "rating": {"type": "integer"}, "label": {"type": "string"},
+             "flag": {"type": "integer"},
+             "keywords": {"type": "array", "items": {"type": "string"}},
+             "keywords_add": {"type": "array", "items": {"type": "string"}},
+             "keywords_remove": {"type": "array", "items": {"type": "string"}}},
+             "required": ["photo_ids"]})
+def handle_catalog_set_meta(params):
+    ids = _id_list(params)
+    if not ids:
+        raise ValueError("photo_ids required")
+    rating = params.get("rating")
+    if rating is not None:
+        rating = max(0, min(5, int(rating)))
+    label = None if params.get("label") is None else _norm_label(params.get("label"))
+    flag = params.get("flag")
+    if flag is not None:
+        flag = int(flag)
+        if flag < 0:
+            rating = 0          # 排除 = 无星（XMP 写 -1，目录里不留自相矛盾的 5 星+排除）
+    keywords = params.get("keywords")
+    if keywords is not None and not isinstance(keywords, list):
+        raise ValueError("keywords 应为数组")
+    add = params.get("keywords_add") or []
+    rem = params.get("keywords_remove") or []
+
+    updated, written, siblings = 0, 0, 0
+    errors = []
+    items = []
+    for pid in ids:
+        try:
+            item = db.photo_update_meta(
+                pid, rating=rating, label=label, flag=flag, keywords=keywords,
+                keywords_add=add, keywords_remove=rem)
+            if not item:
+                errors.append({"id": pid, "error": "not found"})
+                continue
+            updated += 1
+            siblings += _sync_siblings(item)
+            res = _write_xmp(item)
+            if res.get("ok"):
+                written += 1
+            else:
+                errors.append({"id": pid, "error": res.get("error")})
+            items.append(item)
+        except Exception as e:
+            errors.append({"id": pid, "error": str(e)})
+    return {"ok": True, "updated": updated, "xmp_written": written,
+            "siblings": siblings, "errors": errors, "items": items}
+
+
+@command("catalog_sync_xmp", "catalog",
+         "[目录] 显式从 XMP sidecar 重读星级/色标/关键词覆盖目录（用于外部软件改动）。",
+         params_schema={"type": "object", "properties": {
+             "photo_ids": {"type": "array", "items": {"type": "integer"}}},
+             "required": ["photo_ids"]})
+def handle_catalog_sync_xmp(params):
+    ids = _id_list(params)
+    if not ids:
+        raise ValueError("photo_ids required")
+    updated, skipped = 0, 0
+    errors = []
+    for pid in ids:
+        item = db.photo_get(pid)
+        if not item:
+            skipped += 1
+            continue
+        meta = xmp_meta.read_meta(item["path"])
+        if not meta.get("exists") or meta.get("error"):
+            skipped += 1
+            if meta.get("error"):
+                errors.append({"id": pid, "error": meta["error"]})
+            continue
+        rating = meta.get("rating")
+        flag = item.get("flag") or 0
+        if rating is not None and rating < 0:
+            rating, flag = 0, -1
+        elif rating is not None and flag == -1:
+            flag = 0
+        db.photo_update_meta(
+            pid, rating=rating if rating is not None else item.get("rating"),
+            label=meta.get("label") or "", flag=flag,
+            keywords=meta.get("keywords") or [])
+        updated += 1
+    return {"ok": True, "updated": updated, "skipped": skipped, "errors": errors}
+
+
+# ── 收藏夹 ─────────────────────────────────────────────────────────────────
+
+@command("catalog_collections", "catalog",
+         "[目录] 列出收藏夹及照片数。",
+         params_schema={"type": "object", "properties": {}})
+def handle_catalog_collections(params):
+    return {"ok": True, "collections": db.collection_list()}
+
+
+@command("catalog_create_collection", "catalog",
+         "[目录] 新建收藏夹。",
+         params_schema={"type": "object", "properties": {
+             "name": {"type": "string"}}, "required": ["name"]})
+def handle_catalog_create_collection(params):
+    return {"ok": True, "collection": db.collection_create(params.get("name"))}
+
+
+@command("catalog_rename_collection", "catalog",
+         "[目录] 重命名收藏夹。",
+         params_schema={"type": "object", "properties": {
+             "collection_id": {"type": "integer"}, "name": {"type": "string"}},
+             "required": ["collection_id", "name"]})
+def handle_catalog_rename_collection(params):
+    return {"ok": True, "collection": db.collection_rename(
+        int(params.get("collection_id")), params.get("name"))}
+
+
+@command("catalog_delete_collection", "catalog",
+         "[目录] 删除收藏夹（照片与文件不受影响）。",
+         params_schema={"type": "object", "properties": {
+             "collection_id": {"type": "integer"}}, "required": ["collection_id"]},
+         destructive=True)
+def handle_catalog_delete_collection(params):
+    db.collection_delete(int(params.get("collection_id")))
+    return {"ok": True}
+
+
+@command("catalog_collection_add", "catalog",
+         "[目录] 把照片加入收藏夹。",
+         params_schema={"type": "object", "properties": {
+             "collection_id": {"type": "integer"},
+             "photo_ids": {"type": "array", "items": {"type": "integer"}}},
+             "required": ["collection_id", "photo_ids"]})
+def handle_catalog_collection_add(params):
+    cid = int(params.get("collection_id"))
+    if not db.collection_get(cid):
+        raise ValueError(f"收藏夹不存在: {cid}")
+    added = db.collection_add(cid, _id_list(params))
+    return {"ok": True, "added": added}
+
+
+@command("catalog_collection_remove", "catalog",
+         "[目录] 从收藏夹移除照片。",
+         params_schema={"type": "object", "properties": {
+             "collection_id": {"type": "integer"},
+             "photo_ids": {"type": "array", "items": {"type": "integer"}}},
+             "required": ["collection_id", "photo_ids"]})
+def handle_catalog_collection_remove(params):
+    cid = int(params.get("collection_id"))
+    removed = db.collection_remove(cid, _id_list(params))
+    return {"ok": True, "removed": removed}
+
+
+# ── 智能收藏（保存的筛选） ──────────────────────────────────────────────────
+
+@command("catalog_smart_collections", "catalog",
+         "[目录] 列出智能收藏（保存的筛选条件）。",
+         params_schema={"type": "object", "properties": {}})
+def handle_catalog_smart_collections(params):
+    return {"ok": True, "smart_collections": db.smart_list()}
+
+
+@command("catalog_save_smart_collection", "catalog",
+         "[目录] 保存当前筛选为智能收藏（同名覆盖）。",
+         params_schema={"type": "object", "properties": {
+             "name": {"type": "string"}, "query": {"type": "object"}},
+             "required": ["name", "query"]})
+def handle_catalog_save_smart_collection(params):
+    query = params.get("query")
+    if not isinstance(query, dict):
+        raise ValueError("query 应为对象")
+    row = db.smart_save(params.get("name"), query)
+    return {"ok": True, "smart_collection": row}
+
+
+@command("catalog_delete_smart_collection", "catalog",
+         "[目录] 删除智能收藏。",
+         params_schema={"type": "object", "properties": {
+             "smart_collection_id": {"type": "integer"}},
+             "required": ["smart_collection_id"]},
+         destructive=True)
+def handle_catalog_delete_smart_collection(params):
+    db.smart_delete(int(params.get("smart_collection_id")))
+    return {"ok": True}
+
+
+def register_handlers():
+    command_registry.register_all(category="catalog")
+    send_log("catalog module loaded (DAM commands)", "info")

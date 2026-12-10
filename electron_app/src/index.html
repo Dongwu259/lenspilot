@@ -132,6 +132,7 @@
       <button class="nav-tab nav-dropdown-toggle" data-group="shooting">
         <i class="ph ph-camera"></i> <span data-i18n="navShooting">拍摄</span> <i class="ph ph-caret-down nav-caret"></i>
       </button>
+      <button class="nav-tab" data-page="catalog"><i class="ph ph-folders"></i> <span data-i18n="navCatalog">目录</span></button>
       <button class="nav-tab nav-dropdown-toggle" data-group="culling">
         <i class="ph ph-image"></i> <span data-i18n="navCulling">选片</span> <i class="ph ph-caret-down nav-caret"></i>
       </button>
@@ -1156,22 +1157,122 @@
       </div>
     </div>
 
+    <!-- ── DAM Catalog (目录资产管理) ── -->
+    <section id="page-catalog" class="page">
+      <div class="cat-page">
+        <div class="card cat-toolbar">
+          <div class="cat-toolbar-row cat-toolbar-actions">
+            <button id="cat-add-root" class="btn btn-primary btn-sm"><i class="ph ph-folder-plus"></i> <span data-i18n="catAddFolder">添加文件夹</span></button>
+            <button id="cat-rescan" class="btn btn-outline btn-sm" disabled><i class="ph ph-arrows-clockwise"></i> <span data-i18n="catRescan">重新扫描</span></button>
+            <span class="cat-sep"></span>
+            <button id="cat-export" class="btn btn-outline btn-sm" disabled><i class="ph ph-export"></i> <span data-i18n="catExport">批量导出</span></button>
+            <button id="cat-workbench" class="btn btn-outline btn-sm" disabled><i class="ph ph-stack"></i> <span data-i18n="catToWorkbench">加入工作台</span></button>
+            <button id="cat-cull" class="btn btn-outline btn-sm" disabled><i class="ph ph-brain"></i> <span data-i18n="catCull">AI选片</span></button>
+            <span class="cat-spacer"></span>
+            <span id="cat-count" class="badge">0</span>
+            <button id="cat-cancel-import" class="btn btn-danger btn-sm hidden"><i class="ph ph-x"></i> <span data-i18n="catCancelImport">取消导入</span></button>
+          </div>
+          <div class="cat-toolbar-row cat-toolbar-filters">
+            <div class="cat-search-wrap"><i class="ph ph-magnifying-glass"></i><input id="cat-search" type="text" data-i18n-placeholder="catSearchPl" placeholder="搜索文件名 / 关键词 / 相机 / 镜头"></div>
+            <select id="cat-filter-rating" class="cat-select" data-i18n-title="catFilterRating" title="星级筛选">
+              <option value="" data-i18n="catRatingAll">全部星级</option>
+              <option value="1">★ 1+</option><option value="2">★ 2+</option><option value="3">★ 3+</option><option value="4">★ 4+</option><option value="5">★ 5</option>
+            </select>
+            <select id="cat-filter-label" class="cat-select" data-i18n-title="catFilterLabel" title="色标筛选">
+              <option value="" data-i18n="catLabelAll">全部色标</option>
+              <option value="Red" data-i18n="catLabelRed">红</option>
+              <option value="Yellow" data-i18n="catLabelYellow">黄</option>
+              <option value="Green" data-i18n="catLabelGreen">绿</option>
+              <option value="Blue" data-i18n="catLabelBlue">蓝</option>
+              <option value="Purple" data-i18n="catLabelPurple">紫</option>
+            </select>
+            <select id="cat-filter-flag" class="cat-select" data-i18n-title="catFilterFlag" title="旗标筛选">
+              <option value="" data-i18n="catFlagAll">全部旗标</option>
+              <option value="pick" data-i18n="catFlagPick">已选</option>
+              <option value="reject" data-i18n="catFlagReject">排除</option>
+              <option value="none" data-i18n="catFlagNone">无旗标</option>
+            </select>
+            <select id="cat-sort" class="cat-select" data-i18n-title="catSort" title="排序">
+              <option value="date" data-i18n="catSortDate">拍摄日期</option>
+              <option value="name" data-i18n="catSortName">文件名</option>
+              <option value="rating" data-i18n="catSortRating">个人星级</option>
+              <option value="imported" data-i18n="catSortImported">导入时间</option>
+            </select>
+            <label class="cat-check"><input type="checkbox" id="cat-show-offline"> <span data-i18n="catShowOffline">显示离线</span></label>
+          </div>
+          <div id="cat-import-bar" class="cat-import-bar hidden">
+            <div class="cat-import-row"><i class="ph ph-arrows-clockwise cat-spin"></i><span id="cat-import-text"></span><span id="cat-import-pct" class="cat-import-pct"></span></div>
+            <div class="cat-progress"><div id="cat-progress-fill" class="cat-progress-fill"></div></div>
+          </div>
+        </div>
+        <div class="cat-body">
+          <aside class="card cat-side">
+            <div class="cat-side-scroll">
+              <div class="cat-side-head"><i class="ph ph-folders"></i> <span data-i18n="catFolders">目录</span></div>
+              <div id="cat-root-list"></div>
+              <div class="cat-side-head"><i class="ph ph-folder-simple"></i> <span data-i18n="catCollections">收藏夹</span>
+                <button id="cat-new-collection" class="cat-mini-btn" data-i18n-title="catNewCollection" title="新建收藏夹"><i class="ph ph-plus"></i></button>
+              </div>
+              <div id="cat-collection-list"></div>
+              <div class="cat-side-head"><i class="ph ph-funnel"></i> <span data-i18n="catSmartCollections">智能收藏</span>
+                <button id="cat-new-smart" class="cat-mini-btn" data-i18n-title="catSaveSmart" title="保存当前筛选为智能收藏"><i class="ph ph-plus"></i></button>
+              </div>
+              <div id="cat-smart-list"></div>
+              <div class="cat-side-head"><i class="ph ph-tag"></i> <span data-i18n="catKeywords">关键词</span></div>
+              <div id="cat-keyword-list" class="cat-keyword-list"></div>
+            </div>
+          </aside>
+          <div class="card cat-main">
+            <div id="cat-grid-wrap" class="cat-grid-wrap">
+              <div id="cat-grid" class="cat-grid"></div>
+              <div id="cat-empty" class="empty-state hidden">
+                <span class="empty-icon"><i class="ph ph-folders"></i></span>
+                <span class="empty-text" id="cat-empty-text" data-i18n="catEmpty">目录还没有照片</span>
+                <button id="cat-empty-add" class="btn btn-primary btn-sm" data-i18n="catAddFolder">添加文件夹</button>
+              </div>
+              <div id="cat-load-more" class="cat-load-more hidden"><button id="cat-load-more-btn" class="btn btn-outline btn-sm" data-i18n="catLoadMore">加载更多</button></div>
+            </div>
+          </div>
+          <aside class="card cat-inspector">
+            <div class="cat-insp-scroll">
+              <div id="cat-insp-empty" class="cat-insp-empty"><i class="ph ph-cursor-click"></i> <span data-i18n="catNoSelection">选择照片查看元数据</span></div>
+              <div id="cat-insp-content" class="hidden">
+                <div class="cat-insp-thumb-wrap"><img id="cat-insp-thumb" alt=""><span id="cat-insp-badge" class="cat-insp-badge hidden">离线</span></div>
+                <div id="cat-insp-name" class="cat-insp-name"></div>
+                <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catPersonalRating">个人星级</div><div id="cat-insp-stars" class="cat-stars"></div></div>
+                <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catColorLabel">色标</div><div id="cat-insp-labels" class="cat-labels"></div></div>
+                <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catFlag">旗标</div><div id="cat-insp-flags" class="cat-flags"></div></div>
+                <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catKeywords">关键词</div><div id="cat-insp-keywords" class="cat-kw-chips"></div><input id="cat-kw-input" class="cat-kw-input" data-i18n-placeholder="catAddKeyword" placeholder="添加关键词，回车确认"></div>
+                <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catExif">拍摄信息</div><div id="cat-insp-exif" class="cat-exif"></div></div>
+                <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catCollections">收藏夹</div><div id="cat-insp-collections" class="cat-insp-collections"></div></div>
+                <button id="cat-open-editor" class="btn btn-primary btn-sm cat-open-btn"><i class="ph ph-sliders-horizontal"></i> <span data-i18n="catOpenEditor">在编辑器打开</span></button>
+                <button id="cat-sync-xmp" class="btn btn-outline btn-sm cat-open-btn" data-i18n="catSyncXmp">从 XMP 重新读取</button>
+                <div id="cat-insp-path" class="cat-insp-path"></div>
+              </div>
+              <div id="cat-bulk" class="hidden">
+                <div id="cat-bulk-title" class="cat-insp-name"></div>
+                <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catPersonalRating">个人星级</div><div id="cat-bulk-stars" class="cat-stars"></div></div>
+                <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catColorLabel">色标</div><div id="cat-bulk-labels" class="cat-labels"></div></div>
+                <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catFlag">旗标</div><div id="cat-bulk-flags" class="cat-flags"></div></div>
+                <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catKeywords">关键词</div><input id="cat-bulk-kw-input" class="cat-kw-input" data-i18n-placeholder="catAddKeyword" placeholder="添加关键词，回车确认"></div>
+                <button id="cat-bulk-collection" class="btn btn-outline btn-sm" data-i18n="catAddToCollection">加入收藏夹…</button>
+                <button id="cat-bulk-delete" class="btn btn-danger btn-sm" data-i18n="catDeleteFiles">删除文件…</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
     <!-- File Browser -->
     <section id="page-file-browser" class="page">
       <div class="page-inner">
-        <div class="card"><div class="card-header"><i class="ph ph-folder-open"></i> <span data-i18n="fbTitle">文件浏览</span></div><div class="card-body">
+        <div class="card"><div class="card-header"><i class="ph ph-cloud"></i> <span data-i18n="fbTitleCloud">云端文件与相册</span></div><div class="card-body">
           <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px">
-            <button class="nav-btn active" data-fb-tab="local"><i class="ph ph-monitor"></i> <span data-i18n="fbLocal">本地</span></button>
-            <button class="nav-btn" data-fb-tab="cloud"><i class="ph ph-cloud"></i> <span data-i18n="fbCloud">云端</span></button>
+            <button class="nav-btn active" data-fb-tab="cloud"><i class="ph ph-cloud"></i> <span data-i18n="fbCloud">云端</span></button>
             <button class="nav-btn" data-fb-tab="albums"><i class="ph ph-folder-open"></i> <span data-i18n="fbAlbums">相册</span></button>
           </div>
-          <div id="fb-local-controls" class="row" style="margin-bottom:8px">
-            <div class="form-group flex-1">
-              <label data-i18n="fbFolder">文件夹</label>
-              <div class="input-row"><input type="text" id="fb-folder" readonly data-i18n-placeholder="fbFolderPl" placeholder="选择要浏览的文件夹..."><button id="btn-fb-browse" class="btn btn-outline" data-i18n="browseDots">浏览...</button><button id="btn-fb-explorer" class="btn btn-outline btn-sm" data-i18n-title="fbOpenExplorer" title="在资源管理器打开" disabled><i class="ph ph-folder-open"></i></button></div>
-            </div>
-          </div>
-          <!-- Shared search + sort toolbar (visible for local & cloud, hidden for albums) -->
+          <!-- Shared search + sort toolbar (hidden for albums) -->
           <div id="fb-toolbar" class="row" style="margin-bottom:8px">
             <div class="form-group" style="width:150px"><label><i class="ph ph-magnifying-glass"></i> <span data-i18n="fbSearch">搜索</span></label><input type="text" id="fb-search" data-i18n-placeholder="fbSearchPl" placeholder="文件名..." style="width:100%"></div>
             <div class="form-group" style="width:130px"><label><i class="ph ph-sort-ascending"></i> <span data-i18n="fbSort">排序</span></label><select id="fb-sort" style="width:100%"><option value="name" data-i18n="fbSortName">名称</option><option value="date" data-i18n="fbSortDate">修改日期</option><option value="size" data-i18n="fbSortSize">文件大小</option></select></div>
@@ -1215,7 +1316,7 @@
           <div class="pep-toolbar">
             <span class="pep-group-label"><i class="ph ph-arrows-merge"></i> <span data-i18n="pepRelayGroup">工作流接力</span></span>
             <button id="btn-pep-relay-select" class="btn btn-outline btn-sm"><i class="ph ph-brain"></i> <span data-i18n="pepRelaySelect">从 AI 选片接力</span></button>
-            <button id="btn-pep-relay-browser" class="btn btn-outline btn-sm"><i class="ph ph-folder-open"></i> <span data-i18n="pepRelayBrowser">从文件浏览接力</span></button>
+            <button id="btn-pep-relay-browser" class="btn btn-outline btn-sm"><i class="ph ph-folders"></i> <span data-i18n="pepRelayBrowser">从目录页接力</span></button>
             <button id="btn-pep-relay-copy" class="btn btn-outline btn-sm"><i class="ph ph-floppy-disk"></i> <span data-i18n="pepRelayCopy">从拷卡目录接力</span></button>
             <span class="pep-sep"></span>
             <button id="btn-pep-pick-files" class="btn btn-primary btn-sm"><i class="ph ph-images"></i> <span data-i18n="pepPickFiles">选取照片</span></button>
@@ -1928,7 +2029,7 @@
             <div class="setting-row">
               <div><div class="setting-label" data-i18n="startPage">启动页面</div><div class="setting-desc" data-i18n="startPageDesc">软件启动后默认显示的页面</div></div>
               <select id="setting-start-page" style="width:140px">
-                <option value="dashboard" data-i18n="dashHome">首页</option><option value="copy-card" data-i18n="dashCopy">拷卡</option><option value="photo-select" data-i18n="dashAIScore">AI选片</option><option value="file-browser" data-i18n="dashFiles">文件</option><option value="agent" data-i18n="dashAgent">AI助手</option><option value="cloud" data-i18n="dashCloud">云端</option>
+                <option value="dashboard" data-i18n="dashHome">首页</option><option value="copy-card" data-i18n="dashCopy">拷卡</option><option value="photo-select" data-i18n="dashAIScore">AI选片</option><option value="catalog" data-i18n="navCatalog">目录</option><option value="file-browser" data-i18n="dashFiles">文件</option><option value="agent" data-i18n="dashAgent">AI助手</option><option value="cloud" data-i18n="dashCloud">云端</option>
               </select>
             </div>
             <div class="setting-row">
@@ -2435,6 +2536,7 @@
   <script src="js/command-palette.js"></script>
   <script src="js/slideshow.js"></script>
   <script src="js/file-browser.js"></script>
+  <script src="js/catalog.js"></script>
   <script src="js/uploader.js"></script>
   <script src="js/automation.js"></script>
   <script src="js/agent.js"></script>

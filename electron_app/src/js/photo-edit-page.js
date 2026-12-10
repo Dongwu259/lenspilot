@@ -199,12 +199,16 @@ const PhotoEditPage = {
   },
 
   relayFromBrowser() {
-    const fb = (typeof FileBrowser !== 'undefined') ? FileBrowser : null;
-    const paths = fb && Array.isArray(fb.files)
-      ? fb.files.filter(f => f.isLocal).map(f => f.path) : [];
+    // 本地浏览已迁到「目录」页：接力目录当前选中的照片
+    const items = (typeof Catalog !== 'undefined' && Catalog._selectedItems)
+      ? Catalog._selectedItems() : [];
+    const paths = items.map(it => it.path).filter(Boolean);
     if (!paths.length) { App.toast(t('pepRelayBrowserEmpty'), 'warning'); return; }
     if (typeof Workbench !== 'undefined') {
-      Workbench.addPhotos(paths, { source: 'file-browser' });
+      Workbench.addPhotos(items.map(it => ({
+        path: it.path, name: it.name, thumb: it.thumb || '',
+        ext: (it.ext || '').replace('.', ''),
+      })), { source: 'catalog' });
       this._syncFromWorkbench();
     } else {
       this.loadPaths(paths, t('pepFromBrowser'));

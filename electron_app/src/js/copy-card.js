@@ -548,6 +548,10 @@ const CopyCard = {
         if (typeof Automation !== 'undefined') {
           Automation.onStepComplete('copy', { dest: data.dest, copied: data.copied, files: data.files });
         }
+        // 自动收录到 DAM 目录（目标在已有 root 内则增量重扫）
+        if (data.copied > 0 && data.dest && typeof Catalog !== 'undefined') {
+          Catalog.autoImport(data.dest);
+        }
         setTimeout(() => this.processNextPending(), 500);
         break;
       }

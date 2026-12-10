@@ -11,6 +11,7 @@
 | 💾 **自动拷卡** | 检测 SD 卡 / 移动存储 → 去重拷贝 → MD5 校验 → 多卡排队；FTP 相机传输；文件夹监听（联机拍摄） |
 | 🤖 **AI 选片** | 美学评分 + 模糊检测 + 眼部状态 + 去重特征；Score-CAM / Grad-CAM 热力图；ONNX CPU / PyTorch GPU 双后端 |
 | 🎨 **照片编辑与预设** | 非破坏调色/裁剪/蒙版/污点/版本；预设卡片墙、批量套用、自适应 look transfer、XMP 导入导出 |
+| 🗂 **目录资产管理**（0.10.0） | 导入文件夹建目录库、文件夹树/收藏夹/智能收藏/关键词、个人星级/色标/旗标、搜索筛选、XMP 双向同步 |
 | 🖨 **批量导出** | 多格式批量导出，可选文字/图片水印 |
 | ⚡ **自动化** | 拷卡→选片→导出/上传 流水线 + 定时任务 |
 | ✨ **AI 助手** | 本地/自备大模型 Agent，100+ 工具操作照片、写报告、知识库检索、定时与热文件夹触发 |
@@ -87,6 +88,7 @@ python smoke_test/test_backend_resilience.py    # 跨设备健壮性：无 USERN
 python smoke_test/test_heatmap_onnx.py          # CPU 版热力图：特征图输出按 名字/形状 查找 + Score-CAM 真实出图
 python smoke_test/test_raw_develop.py           # RAW 原生解码：开发域数学 / orientation 表 / 缓存失效 / develop 接管（LP_RAW_SAMPLE=文件 跑真机冒烟）
 python smoke_test/test_p4_optics.py             # 镜头校正：畸变自动构图无黑边 / 暗角中点 / 色差 R-B 独立 / 旧 ca 兼容
+python smoke_test/test_catalog.py               # DAM 目录：导入/增量/离线/重连 / XMP 合并写回 / 收藏 / 搜索
 python smoke_test/test_p4_combine.py            # 蒙版组件 add/sub/inter + 笔刷加减组合
 python smoke_test/test_v092_mask_preview.py     # 蒙版范围叠加与裁剪/旋转/镜头同坐标（混合组件可出图）
 node smoke_test/test_python_service.js          # Electron↔Python 进程管理：环境变量白名单 / 中文往返 / 重启（不需要 Electron）

@@ -3,7 +3,7 @@
  */
 
 const FileBrowser = {
-  mode: 'local',
+  mode: 'cloud',
   folder: null,
   files: [],
   _allFiles: [], // unfiltered source array
@@ -38,13 +38,7 @@ const FileBrowser = {
       });
     });
 
-    document.getElementById('btn-fb-browse').addEventListener('click', async () => {
-      const f = await window.api.selectFolder();
-      if (f) { this.folder = f; document.getElementById('fb-folder').value = f; document.getElementById('btn-fb-explorer').disabled = false; this.loadLocalFolder(); }
-    });
-    document.getElementById('btn-fb-explorer').addEventListener('click', () => {
-      if (this.folder) window.api.openFolder(this.folder);
-    });
+    // 本地浏览已迁到「目录」页；本页只保留云端文件与相册。
     // Search
     let searchTimer;
     document.getElementById('fb-search').addEventListener('input', () => {
@@ -308,11 +302,21 @@ const FileBrowser = {
     this._applyFilters();
   },
 
+  /** 页面入口：本地浏览已迁到目录页，本页只处理云端文件/相册。 */
+  onPageEnter() {
+    if (this.mode === 'local') this.mode = 'cloud';
+    this._updateModeUI();
+    this.checkCloudAccess();
+    if (this.mode === 'cloud') this.loadCloudPhotos();
+    else if (this.mode === 'albums') this.loadAlbums();
+  },
+
   // ── Mode UI ──
   _updateModeUI() {
     const isLocal = this.mode === 'local';
     const isAlbums = this.mode === 'albums';
-    document.getElementById('fb-local-controls').style.display = isLocal ? '' : 'none';
+    const localControls = document.getElementById('fb-local-controls');
+    if (localControls) localControls.style.display = isLocal ? '' : 'none';
     document.getElementById('fb-toolbar').style.display = isAlbums ? 'none' : '';
     document.getElementById('fb-cloud-actions').classList.toggle('hidden', this.mode !== 'cloud');
     document.getElementById('fb-grid').classList.toggle('hidden', isAlbums);
@@ -931,12 +935,9 @@ const FileBrowser = {
 
   _esc(s) { return UI._escapeHtml(s); },
 
-  setFolder(path) {
-    this.folder = path;
-    document.getElementById('fb-folder').value = path;
-    document.getElementById('btn-fb-explorer').disabled = false;
-    if (App.currentPage !== 'file-browser') App.setPage('file-browser');
-    this.loadLocalFolder();
+  /** 兼容旧调用：本地文件夹浏览已迁到「目录」页。 */
+  setFolder() {
+    App.setPage('catalog');
   },
 };
 

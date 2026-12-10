@@ -67,6 +67,7 @@ const CommandPalette = {
     page('copy-card', 'dashCopy', 'ph-floppy-disk');
     page('tethered', 'dashTether', 'ph-camera');
     page('photo-select', 'dashAIScore', 'ph-brain');
+    page('catalog', 'navCatalog', 'ph-folders');
     page('file-browser', 'dashFiles', 'ph-folder-open');
     page('photo-edit', 'navPhotoEdit', 'ph-sliders-horizontal');
     page('editor-workspace', 'navEditorWorkspace', 'ph-layout');

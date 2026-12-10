@@ -92,7 +92,7 @@ const Modal = {
    * Show a text input dialog.
    * Returns the entered text, or null if cancelled.
    */
-  showInput(title, message) {
+  showInput(title, message, defaultValue = '') {
     return new Promise((resolve) => {
       const overlay = document.getElementById('input-modal');
       const titleEl = document.getElementById('modal-title');
@@ -103,7 +103,7 @@ const Modal = {
 
       titleEl.textContent = title;
       messageEl.textContent = message;
-      inputEl.value = '';
+      inputEl.value = defaultValue || '';
 
       const cleanup = () => {
         _animCloseModal(overlay);
@@ -135,6 +135,7 @@ const Modal = {
       _cancelModalClose(overlay);
       overlay.classList.remove('hidden');
       inputEl.focus();
+      if (inputEl.value) inputEl.select();
     });
   },
 

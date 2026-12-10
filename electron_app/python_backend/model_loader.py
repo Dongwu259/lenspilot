@@ -1040,6 +1040,22 @@ def _thumbs_dir():
     return d
 
 
+def _thumb_path_for(src_path):
+    import hashlib
+    st = os.stat(src_path)
+    key = hashlib.md5(src_path.encode('utf-8')).hexdigest()[:16]
+    return os.path.join(_thumbs_dir(), f"{key}_{st.st_size}.jpg")
+
+
+def cached_thumbnail(src_path):
+    """已缓存的缩略图路径；没有则返回 ''（调用方据此决定要不要解码原图）。"""
+    try:
+        p = _thumb_path_for(src_path)
+        return p if os.path.exists(p) else ''
+    except Exception:
+        return ''
+
+
 def make_thumbnail(pil_img, src_path):
     """Generate (or reuse) a cached JPEG thumbnail for src_path.
 
@@ -1047,11 +1063,8 @@ def make_thumbnail(pil_img, src_path):
     for RAW files has already extracted the embedded JPEG preview). Returns
     the thumbnail file path, or '' on failure.
     """
-    import hashlib
     try:
-        st = os.stat(src_path)
-        key = hashlib.md5(src_path.encode('utf-8')).hexdigest()[:16]
-        thumb_path = os.path.join(_thumbs_dir(), f"{key}_{st.st_size}.jpg")
+        thumb_path = _thumb_path_for(src_path)
         if os.path.exists(thumb_path):
             return thumb_path
         thumb = pil_img.copy()

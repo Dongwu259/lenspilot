@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from service import send_event, send_log, register_handler
 from model_loader import (
     load_model, predict_score, handle_get_cache_info, handle_clear_raw_cache,
-    _load_image_rgb, _infer, make_thumbnail, make_heatmap, model_version, RAW_EXTS,
+    _load_image_rgb, _infer, make_thumbnail, cached_thumbnail, make_heatmap, model_version, RAW_EXTS,
     get_backend_pref_info, _read_backend_pref, _write_backend_pref, _cuda_available,
     compute_blur_score, extract_deep_feature, extract_context_feature, detect_eyes, load_eye_model,
     preprocess_image, infer_batch, get_backend_info,
@@ -920,8 +920,10 @@ def handle_get_thumbnail(params):
     if not path or not os.path.exists(path):
         return {"thumb_path": ""}
     try:
-        img = _load_image_rgb(path)
-        thumb_path = make_thumbnail(img, path)
+        thumb_path = cached_thumbnail(path)
+        if not thumb_path:
+            img = _load_image_rgb(path)
+            thumb_path = make_thumbnail(img, path)
         return {"thumb_path": thumb_path}
     except Exception as e:
         send_log(f"缩略图失败 {path}: {e}", "error")
@@ -1001,7 +1003,8 @@ def handle_export_xmp(params):
         照片的同步清理）。仅删除本软件写入的 sidecar（内容含 LensPilot 标记），
         用户或其他软件写的 sidecar 不动。
     Sidecar 命名: photo.ARW -> photo.xmp（LR 对 RAW/JPEG 均优先读取 sidecar）。
-    已存在的 sidecar 会被覆盖（以 LensPilot 最新标记为准）。
+    已有 sidecar 走 xmp_meta 合并写入（保留 crs: 修图数据与关键词）；
+    目录里已显式设置过个人星级/色标/关键词的照片，以目录为准，不被选片星标覆盖。
     """
     items = params.get("items", []) or []
     clear_paths = params.get("clear_paths", []) or []
@@ -1021,6 +1024,32 @@ def handle_export_xmp(params):
         if label not in ("Green", "Red", "Yellow", "Blue", "Purple"):
             label = ""
         xmp_path = os.path.splitext(path)[0] + ".xmp"
+
+        # DAM 目录优先：目录里显式改过的个人星级/色标/关键词不被选片星标冲掉
+        cat = None
+        try:
+            import catalog_db
+            cat = catalog_db.photo_get_by_path(path)
+        except Exception:
+            cat = None
+        locked = bool(cat and cat.get("meta_updated_at"))
+        try:
+            import xmp_meta
+            res = xmp_meta.write_meta(
+                path,
+                rating=(cat.get("rating") if locked else rating),
+                label=((cat.get("label") or "") if locked else label),
+                keywords=((cat.get("keywords") or []) if locked else None),
+                flag=((cat.get("flag") or 0) if locked else 0))
+            if res.get("ok"):
+                written += 1
+            else:
+                errors.append({"path": path, "error": res.get("error")})
+                send_log(f"XMP 写入失败 {os.path.basename(path)}: {res.get('error')}", "error")
+            continue
+        except Exception:
+            pass  # xmp_meta 不可用 → 回退旧的最小 sidecar 写法
+
         attrs = [f'xmp:Rating="{rating}"']
         if label:
             attrs.append(f'xmp:Label="{label}"')
@@ -1892,9 +1921,12 @@ def handle_get_thumbnails(params):
         try:
             if not os.path.exists(p):
                 continue
-            img = _load_image_rgb(p)
-            if img:
-                tp = make_thumbnail(img, p)
+            tp = cached_thumbnail(p)
+            if not tp:
+                img = _load_image_rgb(p)
+                if img:
+                    tp = make_thumbnail(img, p)
+            if tp:
                 results[p] = tp
         except Exception:
             continue

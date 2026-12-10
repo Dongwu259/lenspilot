@@ -566,7 +566,7 @@ const App = {
     'culling': {
       pages: [
         { id: 'photo-select', i18nKey: 'dashAIScore', icon: 'ph-brain' },
-        { id: 'file-browser', i18nKey: 'dashFiles',   icon: 'ph-folder-open' },
+        { id: 'file-browser', i18nKey: 'navCloudFiles', icon: 'ph-cloud' },
         { id: 'photo-edit',   i18nKey: 'navPhotoEdit', icon: 'ph-sliders-horizontal' },
         { id: 'editor-workspace', i18nKey: 'navEditorWorkspace', icon: 'ph-layout' },
         { id: 'batch-export', i18nKey: 'navBatchExport', icon: 'ph-export' },
@@ -713,7 +713,8 @@ const App = {
     if (page === 'pipeline' && typeof PipelineUI !== 'undefined') PipelineUI.onPageEnter();
     if (page === 'tethered' && typeof Tethered !== 'undefined') Tethered.onPageEnter();
     if (page === 'cloud') { this.refreshUser(); this.checkSubAccess(); }
-    if (page === 'file-browser') { this.refreshUser(); if (this.config.copy_target_path && typeof FileBrowser !== 'undefined' && !FileBrowser.folder) FileBrowser.setFolder(this.config.copy_target_path); }
+    if (page === 'file-browser') { this.refreshUser(); if (typeof FileBrowser !== 'undefined' && FileBrowser.onPageEnter) FileBrowser.onPageEnter(); }
+    if (page === 'catalog' && typeof Catalog !== 'undefined') Catalog.onPageEnter();
     // Re-apply i18n AFTER page init to catch any JS-injected text
     if (typeof I18N !== 'undefined') I18N.applyDOM();
   },

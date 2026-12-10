@@ -184,6 +184,20 @@ const Workbench = {
     this.emit();
   },
 
+  /** 批量写入个人星级（目录页改星后同步到工作台） */
+  setRatings(map) {
+    if (!map || typeof map !== 'object') return;
+    this.loadMeta();
+    Object.entries(map).forEach(([path, n]) => {
+      const v = Math.max(0, Math.min(5, Math.round(Number(n) || 0)));
+      if (!path) return;
+      if (v) this.ratings[path] = v;
+      else delete this.ratings[path];
+    });
+    this._saveMeta();
+    this.emit();
+  },
+
   getRating(path) {
     return Number(this.ratings[path]) || 0;
   },

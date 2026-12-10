@@ -481,6 +481,18 @@ const ALLOWED_COMMANDS = new Set([
   'list_editor_presets', 'save_editor_preset', 'delete_editor_preset',
   'import_xmp_presets', 'export_xmp_preset',
 
+  // ── DAM Catalog (0.10.0) ──
+  'catalog_add_root', 'catalog_rescan_root', 'catalog_cancel_import',
+  'catalog_relink_root', 'catalog_remove_root',
+  'catalog_rename_photo', 'catalog_delete_photos',
+  'catalog_roots', 'catalog_folders', 'catalog_photos', 'catalog_photo',
+  'catalog_keywords', 'catalog_stats',
+  'catalog_set_meta', 'catalog_sync_xmp',
+  'catalog_collections', 'catalog_create_collection', 'catalog_rename_collection',
+  'catalog_delete_collection', 'catalog_collection_add', 'catalog_collection_remove',
+  'catalog_smart_collections', 'catalog_save_smart_collection',
+  'catalog_delete_smart_collection',
+
   // ── File Operations ──
   'list_images_in_folder', 'rename_file', 'delete_file',
 

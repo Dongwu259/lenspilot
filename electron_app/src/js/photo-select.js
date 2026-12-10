@@ -377,6 +377,19 @@ const PhotoSelect = {
 
   // ── Image Scanning ──
 
+  /** 目录页“AI 选片”：直接以指定文件夹为源并开始扫描。 */
+  openFolder(folder) {
+    if (!folder) return;
+    const input = document.getElementById('select-folder');
+    if (input) input.value = folder;
+    this.sourceFolder = folder;
+    ['btn-add-watermark', 'btn-dedup', 'btn-ai-tag'].forEach(id => {
+      const btn = document.getElementById(id);
+      if (btn) btn.disabled = false;
+    });
+    this.scanImages();
+  },
+
   async scanImages() {
     if (!this.sourceFolder) return;
     if (this.processing) { App.toast(t('psScoringWait'), 'warning'); return; }

@@ -447,9 +447,17 @@ def handle_clear_user_data(params):
     deleted = []
     errors = []
 
+    # 目录库连接池持有 open handle：Windows 下先关连接才能删除 catalog.db
+    try:
+        import catalog_db
+        catalog_db.close_pool()
+    except Exception:
+        pass
+
     # Files to delete
     for fn in ['app_config.json', 'agent_usage.json', 'backend_pref.json', 'scores.db',
                'scores.db-wal', 'scores.db-shm',
+               'catalog.db', 'catalog.db-wal', 'catalog.db-shm',
                'feedback_queue.db', 'feedback_queue.db-wal', 'feedback_queue.db-shm']:
         p = os.path.join(data_dir, fn)
         if os.path.exists(p):
@@ -469,6 +477,13 @@ def handle_clear_user_data(params):
     if os.path.isdir(cache_dir):
         try: shutil.rmtree(cache_dir); deleted.append(cache_dir)
         except Exception as e: errors.append(str(e))
+
+    # 删库后重建空 schema，后续目录命令可直接使用（无需重启后端）
+    try:
+        import catalog_db
+        catalog_db._init()
+    except Exception:
+        pass
 
     if errors:
         send_log(f"clear_user_data: {len(errors)} errors — {errors[:3]}", "warn")
@@ -612,6 +627,12 @@ if __name__ == "__main__":
         register_scorer_handlers()
     except Exception as e:
         send_log(f"Warning: photo_scorer module not loaded: {e}\n{traceback.format_exc()}", "error")
+
+    try:
+        from catalog import register_handlers as register_catalog_handlers
+        register_catalog_handlers()
+    except Exception as e:
+        send_log(f"Warning: catalog module not loaded: {e}\n{traceback.format_exc()}", "error")
 
     try:
         from cloud_uploader import register_handlers as register_upload_handlers
