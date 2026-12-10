@@ -1255,6 +1255,12 @@ def handle_get_calibration_status(params):
 def handle_clear_score_cache(params):
     """Clear all cached scores (settings page)."""
     ok = score_cache.clear()
+    # 关闭目录连接池里已 attach 的旧 scores.db 句柄，下次查询重新 attach 新库
+    try:
+        import catalog_db
+        catalog_db.close_pool()
+    except Exception:
+        pass
     return {"ok": ok}
 
 

@@ -1576,4 +1576,7 @@ window.I18N_DATA.zh = {
       catDeleted: '已删除 {n} 个文件', catDeleteFailed: '删除失败',
       catNeedFolder: '先选择一个目录或文件夹，才能送 AI 选片',
       catExportUnavailable: '导出模块不可用', catAutoImported: '拷卡完成：已自动收录到目录',
+      catFilterAi: 'AI 选片结果', catAiAll: '全部 AI', catAiScored: '已评分',
+      catAiUnscored: '未评分', catAiPick: 'AI 保留', catAiReject: 'AI 排除',
+      catSortAi: 'AI 分数', catAiScore: 'AI 分数', catAiKeep: 'AI 标记',
 };

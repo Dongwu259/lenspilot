@@ -1192,10 +1192,18 @@
               <option value="reject" data-i18n="catFlagReject">排除</option>
               <option value="none" data-i18n="catFlagNone">无旗标</option>
             </select>
+            <select id="cat-filter-ai" class="cat-select" data-i18n-title="catFilterAi" title="AI 选片结果">
+              <option value="" data-i18n="catAiAll">全部 AI</option>
+              <option value="scored" data-i18n="catAiScored">已评分</option>
+              <option value="unscored" data-i18n="catAiUnscored">未评分</option>
+              <option value="pick" data-i18n="catAiPick">AI 保留</option>
+              <option value="reject" data-i18n="catAiReject">AI 排除</option>
+            </select>
             <select id="cat-sort" class="cat-select" data-i18n-title="catSort" title="排序">
               <option value="date" data-i18n="catSortDate">拍摄日期</option>
               <option value="name" data-i18n="catSortName">文件名</option>
               <option value="rating" data-i18n="catSortRating">个人星级</option>
+              <option value="ai" data-i18n="catSortAi">AI 分数</option>
               <option value="imported" data-i18n="catSortImported">导入时间</option>
             </select>
             <label class="cat-check"><input type="checkbox" id="cat-show-offline"> <span data-i18n="catShowOffline">显示离线</span></label>

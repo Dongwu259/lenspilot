@@ -22,6 +22,7 @@ const Catalog = {
   ratingMin: '',
   labelFilter: '',
   flagFilter: '',
+  aiFilter: '',
   sort: 'date',
   desc: true,
   includeOffline: false,
@@ -102,9 +103,12 @@ const Catalog = {
     $('cat-filter-flag').addEventListener('change', (e) => {
       this.flagFilter = e.target.value; this.loadPhotos(true);
     });
+    $('cat-filter-ai').addEventListener('change', (e) => {
+      this.aiFilter = e.target.value; this.loadPhotos(true);
+    });
     $('cat-sort').addEventListener('change', (e) => {
       this.sort = e.target.value;
-      this.desc = ['date', 'imported', 'rating'].includes(this.sort);
+      this.desc = ['date', 'imported', 'rating', 'ai'].includes(this.sort);
       this.loadPhotos(true);
     });
     $('cat-show-offline').addEventListener('change', (e) => {
@@ -161,6 +165,7 @@ const Catalog = {
     this.ratingMin = s.ratingMin || '';
     this.labelFilter = s.label || '';
     this.flagFilter = s.flag || '';
+    this.aiFilter = s.ai || '';
   },
 
   _saveState() {
@@ -170,6 +175,7 @@ const Catalog = {
         smartId: this.smartId, keyword: this.keywordFilter, sort: this.sort,
         desc: this.desc, includeOffline: this.includeOffline,
         ratingMin: this.ratingMin, label: this.labelFilter, flag: this.flagFilter,
+        ai: this.aiFilter,
       }});
     } catch (_) {}
   },
@@ -207,6 +213,7 @@ const Catalog = {
     if ($('cat-filter-rating')) $('cat-filter-rating').value = this.ratingMin || '';
     if ($('cat-filter-label')) $('cat-filter-label').value = this.labelFilter || '';
     if ($('cat-filter-flag')) $('cat-filter-flag').value = this.flagFilter || '';
+    if ($('cat-filter-ai')) $('cat-filter-ai').value = this.aiFilter || '';
     if ($('cat-sort')) $('cat-sort').value = this.sort || 'date';
     if ($('cat-show-offline')) $('cat-show-offline').checked = !!this.includeOffline;
   },
@@ -291,6 +298,11 @@ const Catalog = {
       if (this.ratingMin) params.rating_min = Number(this.ratingMin);
       if (this.labelFilter) params.label = this.labelFilter;
       if (this.flagFilter) params.flag = this.flagFilter;
+      if (this.aiFilter === 'scored' || this.aiFilter === 'unscored') {
+        params.ai_state = this.aiFilter;
+      } else if (this.aiFilter === 'pick' || this.aiFilter === 'reject') {
+        params.ai_keep = this.aiFilter;
+      }
       const r = await window.api.sendCommand('catalog_photos', params);
       if (seq !== this._reqSeq) return;
       this.total = r.total || 0;
@@ -493,12 +505,18 @@ const Catalog = {
       : it.flag === -1 ? '<span class="cat-flag cat-flag-reject"><i class="ph ph-x"></i></span>' : '';
     const labelDot = it.label
       ? `<span class="cat-label-dot" data-label="${this._esc(it.label)}" title="${this._esc(this._labelI18n(it.label))}"></span>` : '';
+    const aiScore = it.ai_score != null ? Number(it.ai_score) : null;
+    const aiBadge = aiScore != null
+      ? `<span class="cat-card-ai ${this._aiClass(aiScore)} ${it.ai_keep === 1 ? 'ai-pick' : it.ai_keep === -1 ? 'ai-reject' : ''}"
+          title="${t('catAiScore')}: ${aiScore.toFixed(1)}${it.ai_keep === 1 ? ' · ' + t('catAiPick') : it.ai_keep === -1 ? ' · ' + t('catAiReject') : ''}">
+          ${aiScore.toFixed(1)}${it.ai_keep === 1 ? ' ✓' : it.ai_keep === -1 ? ' ✕' : ''}</span>` : '';
     return `<div class="cat-card ${selected ? 'selected' : ''} ${it.online ? '' : 'offline'}" data-index="${i}" data-id="${it.id}">
       <div class="cat-card-thumb">
         ${thumb}
         ${stars ? `<span class="cat-card-stars">${'★'.repeat(stars)}</span>` : ''}
         ${labelDot}
         ${flagIcon}
+        ${aiBadge}
         ${it.online ? '' : `<span class="cat-offline-badge">${t('catOffline')}</span>`}
       </div>
       <div class="cat-card-name" title="${this._esc(it.name)}">${this._esc(it.name)}</div>
@@ -557,6 +575,12 @@ const Catalog = {
     } finally {
       this._thumbBusy = false;
     }
+  },
+
+  _aiClass(score) {
+    if (score >= 8) return 'ai-high';
+    if (score >= 6.5) return 'ai-mid';
+    return 'ai-low';
   },
 
   _paintThumb(id, thumb, item) {
@@ -880,6 +904,9 @@ const Catalog = {
       [t('catDateTaken'), this._fmtDate(it.date_taken)],
       [t('catResolution'), it.width && it.height ? `${it.width}×${it.height}` : ''],
       [t('catFileSize'), it.size ? Fmt.size(it.size) : ''],
+      [t('catAiScore'), it.ai_score != null ? Number(it.ai_score).toFixed(1) : ''],
+      [t('catAiKeep'), it.ai_keep === 1 ? t('catAiPick')
+        : it.ai_keep === -1 ? t('catAiReject') : ''],
     ];
     el.innerHTML = rows.filter(([, v]) => v).map(([k, v]) =>
       `<div class="cat-exif-row"><span>${k}</span><span title="${this._esc(v)}">${this._esc(v)}</span></div>`).join('');
@@ -1107,6 +1134,11 @@ const Catalog = {
     }
   },
 
+  /** 选片页改了 AI 保留/排除：标记目录需要重拉。 */
+  markAiDirty() {
+    this._dirty = true;
+  },
+
   /** 拷卡完成后台收录：目标在已有 root 内则增量重扫，否则新建 root。 */
   async autoImport(folder, attempt = 0) {
     if (!folder) return;
@@ -1181,6 +1213,10 @@ const Catalog = {
       }
       return;
     }
+    if (name === 'score_done') {
+      this._dirty = true;   // 选片完成：下次进目录重拉 AI 分数/保留状态
+      return;
+    }
     if (name === 'catalog_import_done') {
       this._endImportUI();
       this._dirty = true;
@@ -1229,6 +1265,8 @@ const Catalog = {
     if (this.ratingMin) q.rating_min = Number(this.ratingMin);
     if (this.labelFilter) q.label = this.labelFilter;
     if (this.flagFilter) q.flag = this.flagFilter;
+    if (this.aiFilter === 'scored' || this.aiFilter === 'unscored') q.ai_state = this.aiFilter;
+    else if (this.aiFilter === 'pick' || this.aiFilter === 'reject') q.ai_keep = this.aiFilter;
     return q;
   },
 

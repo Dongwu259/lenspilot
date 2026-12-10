@@ -1577,4 +1577,7 @@ window.I18N_DATA.ja = {
       catDeleted: '{n} 個のファイルを削除しました', catDeleteFailed: '削除に失敗',
       catNeedFolder: 'AI セレクトに送る前に、カタログルートまたはフォルダを選択してください',
       catExportUnavailable: '書き出しモジュールが利用できません', catAutoImported: 'コピー完了：カタログに自動登録しました',
+      catFilterAi: 'AI セレクト結果', catAiAll: 'すべての AI', catAiScored: '評価済み',
+      catAiUnscored: '未評価', catAiPick: 'AI 採用', catAiReject: 'AI 除外',
+      catSortAi: 'AI スコア', catAiScore: 'AI スコア', catAiKeep: 'AI フラグ',
 };

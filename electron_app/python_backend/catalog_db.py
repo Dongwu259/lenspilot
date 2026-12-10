@@ -24,6 +24,7 @@ from utils import get_user_data_dir
 SCHEMA_VERSION = 1
 
 _db_path = os.path.join(get_user_data_dir(), "catalog.db")
+_scores_db_path = os.path.join(get_user_data_dir(), "scores.db")
 try:
     os.makedirs(get_user_data_dir(), exist_ok=True)
 except Exception:
@@ -432,7 +433,8 @@ def _attach_keywords(conn, items):
 def photo_query(root_id=None, rel_dir=None, collection_id=None, keyword=None,
                 rating_min=None, rating_eq=None, label=None, flag=None,
                 online_only=True, text=None, sort="date", desc=True,
-                limit=200, offset=0, smart_query=None):
+                limit=200, offset=0, smart_query=None,
+                score_version=None, ai_min=None, ai_keep=None, ai_state=None):
     """目录列表/搜索。smart_query 是保存的筛选 dict（会与显式参数合并）。"""
     if smart_query:
         root_id = smart_query.get("root_id", root_id)
@@ -489,24 +491,71 @@ def photo_query(root_id=None, rel_dir=None, collection_id=None, keyword=None,
                      "AND k.name LIKE ? ESCAPE '\\'))")
         args += [like, like, like, like]
 
-    order_map = {
-        "date": "p.date_taken", "name": "p.name COLLATE NOCASE",
-        "imported": "p.imported_at", "rating": "p.rating",
-        "camera": "p.camera COLLATE NOCASE",
-    }
-    order = order_map.get(sort or "date", "p.date_taken")
-    direction = "DESC" if desc else "ASC"
-    wsql = (" WHERE " + " AND ".join(where)) if where else ""
-
     limit = max(1, min(int(limit or 200), 1000))
     offset = max(0, int(offset or 0))
 
     conn = _connect()
+    joined = False
     try:
-        total = conn.execute(f"SELECT COUNT(*) FROM photos p{wsql}", args).fetchone()[0]
+        if score_version and os.path.isfile(_scores_db_path):
+            # 连接池复用：已 attach 就直接用；不要每查询 detach（DETACH 会因
+            # 未关闭的游标失败，随后 attach 报 already in use → AI 字段时有时无）。
+            try:
+                attached = any(r[1] == "scores"
+                               for r in conn.execute("PRAGMA database_list").fetchall())
+            except Exception:
+                attached = False
+            if attached:
+                joined = True
+            else:
+                try:
+                    conn.execute("ATTACH DATABASE ? AS scores", (_scores_db_path,))
+                    joined = True
+                except Exception as e:
+                    joined = False
+                    send_log(f"catalog: attach scores.db failed: {e}", "warn")
+
+        join_sql = (" LEFT JOIN scores.scores sc ON sc.path=p.path COLLATE NOCASE "
+                    "AND sc.model_version=?" if joined else "")
+        join_args = [score_version] if joined else []
+
+        # AI 结果筛选（没有评分库时：未评分=全部，其余=无匹配）
+        if ai_state == "scored":
+            where.append("sc.score IS NOT NULL" if joined else "1=0")
+        elif ai_state == "unscored":
+            if joined:
+                where.append("sc.score IS NULL")
+        if ai_keep in ("pick", "keep", 1):
+            where.append("sc.manual_keep=1" if joined else "1=0")
+        elif ai_keep in ("reject", -1):
+            where.append("sc.manual_keep=-1" if joined else "1=0")
+        elif ai_keep in ("none", "unflagged", 0):
+            where.append("(sc.manual_keep=0 OR sc.manual_keep IS NULL)"
+                         if joined else "1=0")
+        if ai_min is not None:
+            where.append("sc.score>=?" if joined else "1=0")
+            if joined:
+                args.append(float(ai_min))
+
+        order_map = {
+            "date": "p.date_taken", "name": "p.name COLLATE NOCASE",
+            "imported": "p.imported_at", "rating": "p.rating",
+            "camera": "p.camera COLLATE NOCASE",
+            "ai": "sc.score" if joined else "p.date_taken",
+        }
+        order = order_map.get(sort or "date", "p.date_taken")
+        direction = "DESC" if desc else "ASC"
+        wsql = (" WHERE " + " AND ".join(where)) if where else ""
+        cols = ("p.*, sc.score AS ai_score, sc.manual_keep AS ai_keep"
+                if joined else "p.*, NULL AS ai_score, NULL AS ai_keep")
+
+        total = conn.execute(
+            f"SELECT COUNT(*) FROM photos p{join_sql}{wsql}",
+            join_args + args).fetchone()[0]
         rows = conn.execute(
-            f"SELECT p.* FROM photos p{wsql} ORDER BY {order} {direction}, p.id "
-            f"LIMIT ? OFFSET ?", args + [limit, offset]).fetchall()
+            f"SELECT {cols} FROM photos p{join_sql}{wsql} "
+            f"ORDER BY {order} {direction}, p.id LIMIT ? OFFSET ?",
+            join_args + args + [limit, offset]).fetchall()
         items = [_row_to_photo(r) for r in rows]
         _attach_keywords(conn, items)
         return {"items": items, "total": total, "limit": limit, "offset": offset}

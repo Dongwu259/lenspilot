@@ -51,7 +51,7 @@ def _connect():
     with _pool_lock:
         if _pool_count < _pool_max:
             _pool_count += 1
-            conn = sqlite3.connect(_db_path, timeout=10)
+            conn = sqlite3.connect(_db_path, timeout=10, check_same_thread=False)
             conn.execute("PRAGMA journal_mode=WAL")
             return conn
     # Pool full — fall back to one-off connection (will block until one is returned)
@@ -164,6 +164,34 @@ def get_score(path, model_version):
         return None
     except Exception:
         return None
+
+
+def has_scores(model_version):
+    """该模型键下是否有已评分数（用于目录页决定显示哪一版 AI 结果）。"""
+    if not model_version:
+        return False
+    try:
+        conn = _connect()
+        row = conn.execute(
+            "SELECT 1 FROM scores WHERE model_version=? AND score IS NOT NULL LIMIT 1",
+            (model_version,)).fetchone()
+        _release(conn)
+        return bool(row)
+    except Exception:
+        return False
+
+
+def latest_model_version():
+    """最近一次实际评分使用的模型键（当前模型未加载时的目录回退）。"""
+    try:
+        conn = _connect()
+        row = conn.execute(
+            "SELECT model_version FROM scores WHERE score IS NOT NULL "
+            "GROUP BY model_version ORDER BY MAX(scored_at) DESC LIMIT 1").fetchone()
+        _release(conn)
+        return row[0] if row else ""
+    except Exception:
+        return ""
 
 
 def put_tags(path, mtime, size, tags):

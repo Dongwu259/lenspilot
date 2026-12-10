@@ -196,6 +196,19 @@ def _apply_seed_ratings(root_path, seed_ratings):
     return n
 
 
+def _ai_score_version():
+    """目录展示用评分键：当前模型有分就用当前，否则回退到最近一次实际评分。"""
+    try:
+        import score_cache
+        from model_loader import model_version
+        cur = model_version()
+        if cur and not cur.endswith("_0") and score_cache.has_scores(cur):
+            return cur
+        return score_cache.latest_model_version()
+    except Exception:
+        return ""
+
+
 def _require_root(root_id):
     root = db.root_get(int(root_id))
     if not root:
@@ -495,7 +508,8 @@ def handle_catalog_photos(params):
             raise ValueError(f"智能收藏不存在: {smart_id}")
     merged = dict(smart["query"]) if smart else {}
     for key in ("root_id", "folder", "collection_id", "keyword", "rating_min",
-                "rating_eq", "label", "flag", "query", "include_offline"):
+                "rating_eq", "label", "flag", "query", "include_offline",
+                "ai_state", "ai_keep", "ai_min"):
         if params.get(key) not in (None, ""):
             merged[key] = params[key]
     sort = params.get("sort") or merged.get("sort") or "date"
@@ -508,6 +522,15 @@ def handle_catalog_photos(params):
     if isinstance(flag, str):
         flag = {"pick": 1, "keep": 1, "reject": -1, "none": 0, "": None}.get(
             flag.lower(), None)
+    ai_min = merged.get("ai_min")
+    if ai_min not in (None, ""):
+        try:
+            ai_min = float(ai_min)
+        except (TypeError, ValueError):
+            raise ValueError("ai_min 应为数字")
+    else:
+        ai_min = None
+    ai_version = _ai_score_version()
     res = db.photo_query(
         root_id=merged.get("root_id"),
         rel_dir=merged.get("folder"),
@@ -522,6 +545,10 @@ def handle_catalog_photos(params):
         sort=sort, desc=bool(desc),
         limit=params.get("limit") or 200,
         offset=params.get("offset") or 0,
+        score_version=ai_version,
+        ai_min=ai_min,
+        ai_keep=merged.get("ai_keep"),
+        ai_state=merged.get("ai_state"),
     )
     res["ok"] = True
     return res

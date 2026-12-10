@@ -1576,4 +1576,7 @@ window.I18N_DATA.en = {
       catDeleted: 'Deleted {n} files', catDeleteFailed: 'Delete failed',
       catNeedFolder: 'Select a catalog root or folder before sending to AI culling',
       catExportUnavailable: 'Export module unavailable', catAutoImported: 'Card copy done: imported into Catalog',
+      catFilterAi: 'AI culling result', catAiAll: 'All AI', catAiScored: 'Scored',
+      catAiUnscored: 'Unscored', catAiPick: 'AI pick', catAiReject: 'AI reject',
+      catSortAi: 'AI score', catAiScore: 'AI score', catAiKeep: 'AI flag',
 };

@@ -70,6 +70,8 @@ const keys = [
   'catExport', 'catToWorkbench', 'catCull', 'catPreview', 'catRename', 'catRenamePrompt',
   'catReveal', 'catDeleteFiles', 'catDeleteFilesHint', 'catRenamed', 'catRenameFailed',
   'catDeleted', 'catDeleteFailed', 'catNeedFolder', 'catExportUnavailable', 'catAutoImported',
+  'catFilterAi', 'catAiAll', 'catAiScored', 'catAiUnscored', 'catAiPick', 'catAiReject',
+  'catSortAi', 'catAiScore', 'catAiKeep',
 ];
 const missing = [];
 for (const k of keys) {

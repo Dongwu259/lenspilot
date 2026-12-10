@@ -24,6 +24,7 @@ from PIL import Image  # noqa: E402
 
 import catalog  # noqa: E402
 import catalog_db  # noqa: E402
+import score_cache  # noqa: E402
 import xmp_meta  # noqa: E402
 
 CHECKS = {"pass": 0, "fail": 0}
@@ -170,6 +171,36 @@ r2 = catalog.handle_catalog_photos({"sort": "name", "desc": False, "limit": 2, "
 check(r2["items"][0]["name"] != r["items"][0]["name"], "offset 翻页")
 folders = catalog.handle_catalog_folders({"root_id": root_id})["folders"]
 check(any(f["rel_dir"] == "sub" and f["count"] == 1 for f in folders), "文件夹树计数")
+
+print("== AI 选片结果回流 ==")
+MV = "catalog_test_v1"
+for name, score, keep in (("a.jpg", 8.5, 1), ("b.jpg", 6.0, -1)):
+    p = os.path.join(PHOTOS, name)
+    st = os.stat(p)
+    score_cache.put(p, MV, int(st.st_mtime), st.st_size, score, 96, 64, 0, "")
+    score_cache.set_manual(p, MV, keep)
+
+r = catalog.handle_catalog_photos({"limit": 100})
+by_name = {x["name"]: x for x in r["items"]}
+check(by_name["a.jpg"]["ai_score"] == 8.5 and by_name["a.jpg"]["ai_keep"] == 1,
+      "目录显示 AI 分数/AI 保留")
+check(by_name["b.jpg"]["ai_score"] == 6.0 and by_name["b.jpg"]["ai_keep"] == -1,
+      "目录显示 AI 排除")
+check(by_name["pair.jpg"]["ai_score"] is None, "未评分照片无 AI 字段")
+
+r = catalog.handle_catalog_photos({"ai_state": "scored"})
+check(r["total"] == 2, "AI 已评分筛选")
+r = catalog.handle_catalog_photos({"ai_state": "unscored"})
+check(r["total"] == 4, "AI 未评分筛选")
+r = catalog.handle_catalog_photos({"ai_keep": "pick"})
+check(r["total"] == 1 and r["items"][0]["name"] == "a.jpg", "AI 保留筛选")
+r = catalog.handle_catalog_photos({"ai_keep": "reject"})
+check(r["total"] == 1 and r["items"][0]["name"] == "b.jpg", "AI 排除筛选")
+r = catalog.handle_catalog_photos({"ai_min": 7})
+check(r["total"] == 1 and r["items"][0]["name"] == "a.jpg", "AI 最低分筛选")
+r = catalog.handle_catalog_photos({"sort": "ai", "desc": True})
+check(r["items"][0]["name"] == "a.jpg" and r["items"][-1].get("ai_score") is None,
+      "按 AI 分数排序")
 
 print("== 收藏夹 / 智能收藏 ==")
 col = catalog.handle_catalog_create_collection({"name": "精选"})["collection"]

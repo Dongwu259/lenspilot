@@ -2378,6 +2378,14 @@ select.pex-input { flex:1; }
 .cat-flag-reject { background:rgba(239,68,68,.9); }
 .cat-offline-badge { position:absolute; right:4px; bottom:4px; padding:1px 5px; border-radius:5px;
   background:rgba(245,158,11,.9); color:#111; font-size:9px; font-weight:600; }
+.cat-card-ai { position:absolute; right:4px; bottom:4px; padding:1px 5px; border-radius:5px;
+  background:rgba(0,0,0,.68); color:#94a3b8; font-size:10px; font-weight:600;
+  font-variant-numeric:tabular-nums; }
+.cat-card-ai.ai-high { color:#4ade80; }
+.cat-card-ai.ai-mid { color:#60a5fa; }
+.cat-card-ai.ai-low { color:#94a3b8; }
+.cat-card-ai.ai-pick { background:rgba(34,197,94,.9); color:#06210f; }
+.cat-card-ai.ai-reject { background:rgba(239,68,68,.9); color:#fff; }
 .cat-load-more { display:flex; justify-content:center; padding:10px 0 18px; }
 
 .cat-insp-empty { display:flex; flex-direction:column; align-items:center; gap:8px;

@@ -1062,7 +1062,9 @@ const PhotoSelect = {
     const prevKeep = this.results[realIdx].manual_keep;
     this.results[realIdx].manual_keep = keep;
     const path = r.path;
-    window.api.sendCommand('set_manual_keep', { path, keep }).catch(() => {
+    window.api.sendCommand('set_manual_keep', { path, keep }).then(() => {
+      if (typeof Catalog !== 'undefined') Catalog.markAiDirty();
+    }).catch(() => {
       // Revert UI on failure so it doesn't show stale state
       this.results[realIdx].manual_keep = 0;
       this.recomputeSelection();
@@ -1078,6 +1080,7 @@ const PhotoSelect = {
     App.pushUndo(label, async () => {
       self.results[realIdx].manual_keep = prevKeep;
       await window.api.sendCommand('set_manual_keep', { path, keep: prevKeep });
+      if (typeof Catalog !== 'undefined') Catalog.markAiDirty();
       self.recomputeSelection();
       self._refreshGrid();
     });
