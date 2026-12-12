@@ -3,12 +3,12 @@
 ; Prerequisite: electron-builder produced ../package/win-unpacked/ (target: dir)
 
 #define AppName "LensPilot"
-#define AppVersion "0.10.0"
+#define AppVersion "0.11.0"
 #define AppPublisher "Dongwu259"
 #define AppURL "https://studio.dwphoto.top"
 #define SourceDir "..\package\win-unpacked"
 #define OutputDir "..\package"
-#define SetupName "LensPilot-Win-CPU-Setup-0.10.0"
+#define SetupName "LensPilot-Win-CPU-Setup-0.11.0"
 
 [Setup]
 AppId={{E8B3D9F2-A6C5-4B3E-A0D2-9F8E7C4B6A5G}

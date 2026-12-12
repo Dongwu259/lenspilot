@@ -1,6 +1,6 @@
 @echo off
 echo ==========================================
-echo Building: Windows CUDA GPU Version (v0.10.0, trimmed)
+echo Building: Windows CUDA GPU Version (v0.11.0, trimmed)
 echo ==========================================
 
 cd /d %~dp0
@@ -124,7 +124,7 @@ echo.
 echo ==========================================
 echo Done! GPU installer (trimmed, ~1.7 GB):
 echo ==========================================
-dir "..\package\LensPilot-Win-GPU-Setup-0.10.0.exe"
+dir "..\package\LensPilot-Win-GPU-Setup-0.11.0.exe"
 echo.
 echo Savings breakdown:
 echo   - Removed 13 CUDA DLLs (cusparse, cufft, cusolver, cudnn_adv, nvrtc,
