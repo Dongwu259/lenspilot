@@ -884,6 +884,15 @@ const Catalog = {
     const ok = await Modal.showConfirm(t('catDeleteFiles'),
       t('catDeleteFilesHint', { n: totalFiles }), t('catDelete'), t('cancel'));
     if (!ok) return;
+    // Windows：网格/检查器里的 local-image 流可能还占着文件句柄，
+    // 先撤掉这些 <img> 并让出一帧，再让后端删盘（后端另有重试兜底）。
+    for (const it of items) {
+      const card = document.querySelector(`#cat-grid .cat-card[data-id="${it.id}"]`);
+      if (card) card.querySelectorAll('img').forEach(im => im.removeAttribute('src'));
+    }
+    const insp = this._$('cat-insp-thumb');
+    if (insp) insp.removeAttribute('src');
+    await new Promise(r => setTimeout(r, 180));
     const ids = items.map(it => it.id);
     const paths = items.map(it => it.path);
     try {

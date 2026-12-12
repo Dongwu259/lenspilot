@@ -444,6 +444,21 @@ def handle_catalog_rename_photo(params):
             "sidecars": moved, "errors": errors}
 
 
+def _remove_with_retry(path, attempts=5, delay=0.12):
+    """删除磁盘文件；Windows 上 local-image 预览流可能还占着句柄，短暂重试。"""
+    for i in range(attempts):
+        try:
+            os.remove(path)
+            return True
+        except FileNotFoundError:
+            return True
+        except Exception:
+            if i == attempts - 1:
+                raise
+            time.sleep(delay * (i + 1))
+    return True
+
+
 @command("catalog_delete_photos", "catalog",
          "[目录] 删除磁盘照片文件（连带 sidecar）并从目录移除；不可恢复。"
          "include_stack=true 时同 stem 的 RAW+JPEG 整组删除。",
@@ -475,11 +490,11 @@ def handle_catalog_delete_photos(params):
         path = item["path"]
         try:
             if os.path.isfile(path):
-                os.remove(path)
+                _remove_with_retry(path)
             for sc in _sidecars(path):
                 if os.path.isfile(sc):
                     try:
-                        os.remove(sc)
+                        _remove_with_retry(sc)
                     except Exception as e:
                         errors.append({"path": sc, "error": str(e)})
             mutated.append(path)
