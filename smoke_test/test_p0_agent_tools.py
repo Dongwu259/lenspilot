@@ -42,8 +42,18 @@ def main():
         raise AssertionError("沙箱未拦截工作夹外路径")
     except agent_module.SandboxViolation:
         pass
-    # 工作夹内路径正常走通(PROJECT.md 真实存在 → 返回默认编辑参数,端到端执行)
-    r = fn(session, {"path": os.path.join(ROOT, "PROJECT.md")})
+    # 工作夹内路径正常走通(真实存在的文件 → 返回默认编辑参数,端到端执行)
+    # 不依赖仓库里的某个具体文件：临时建一个空 .jpg，跑完删除。
+    import tempfile
+    fd, probe = tempfile.mkstemp(prefix="agent_probe_", suffix=".jpg", dir=ROOT)
+    os.close(fd)
+    try:
+        r = fn(session, {"path": probe})
+    finally:
+        try:
+            os.remove(probe)
+        except OSError:
+            pass
     assert isinstance(r, dict) and "edits" in r and r.get("has_edits") is False
     print("[ok] sandbox: 工作夹外拒绝 / 工作夹内放行并端到端返回")
     print("AGENT TOOLS SMOKE PASSED")
