@@ -183,6 +183,16 @@ def _like_escape(s):
     return (s or "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def _stack_key_sql(alias="p"):
+    """堆叠键：同 root / 同目录 / 同 stem（忽略大小写）。
+
+    ext 列含前导点，stem = name 去掉末尾 ext。RAW+JPEG 同 stem 折叠成一组，
+    主图取 is_raw 优先（见 photo_query 的 ROW_NUMBER）。
+    """
+    return (f"{alias}.root_id || '|' || lower({alias}.rel_dir) || '|' || "
+            f"lower(substr({alias}.name, 1, length({alias}.name) - length({alias}.ext)))")
+
+
 def _row_to_photo(row):
     if not row:
         return None
@@ -434,8 +444,14 @@ def photo_query(root_id=None, rel_dir=None, collection_id=None, keyword=None,
                 rating_min=None, rating_eq=None, label=None, flag=None,
                 online_only=True, text=None, sort="date", desc=True,
                 limit=200, offset=0, smart_query=None,
-                score_version=None, ai_min=None, ai_keep=None, ai_state=None):
-    """目录列表/搜索。smart_query 是保存的筛选 dict（会与显式参数合并）。"""
+                score_version=None, ai_min=None, ai_keep=None, ai_state=None,
+                stacked=False):
+    """目录列表/搜索。smart_query 是保存的筛选 dict（会与显式参数合并）。
+
+    stacked=True：同目录同 stem 的 RAW+JPEG 折叠成一组（RAW 为主图），
+    total 是组数，每行带 stack_count；筛选先按行生效再分组，组内任一张命中
+    整组仍显示。
+    """
     if smart_query:
         root_id = smart_query.get("root_id", root_id)
         rel_dir = smart_query.get("folder", rel_dir)
@@ -549,14 +565,50 @@ def photo_query(root_id=None, rel_dir=None, collection_id=None, keyword=None,
         cols = ("p.*, sc.score AS ai_score, sc.manual_keep AS ai_keep"
                 if joined else "p.*, NULL AS ai_score, NULL AS ai_keep")
 
-        total = conn.execute(
-            f"SELECT COUNT(*) FROM photos p{join_sql}{wsql}",
-            join_args + args).fetchone()[0]
-        rows = conn.execute(
-            f"SELECT {cols} FROM photos p{join_sql}{wsql} "
-            f"ORDER BY {order} {direction}, p.id LIMIT ? OFFSET ?",
-            join_args + args + [limit, offset]).fetchall()
+        counts = {}
+        if stacked:
+            key = _stack_key_sql("p")
+            total = conn.execute(
+                f"SELECT COUNT(*) FROM (SELECT 1 FROM photos p{join_sql}{wsql} "
+                f"GROUP BY {key})",
+                join_args + args).fetchone()[0]
+            inner = (f"SELECT {cols}, {key} AS stack_key, "
+                     f"ROW_NUMBER() OVER (PARTITION BY {key} "
+                     f"ORDER BY p.is_raw DESC, p.id) AS rn "
+                     f"FROM photos p{join_sql}{wsql}")
+            # 外层用裸列名：子查询的输出列已去掉 p. 前缀
+            outer_order = {
+                "date": "date_taken", "name": "name COLLATE NOCASE",
+                "imported": "imported_at", "rating": "rating",
+                "camera": "camera COLLATE NOCASE",
+                "ai": "ai_score" if joined else "date_taken",
+            }.get(sort or "date", "date_taken")
+            rows = conn.execute(
+                f"SELECT * FROM ({inner}) WHERE rn=1 "
+                f"ORDER BY {outer_order} {direction}, id LIMIT ? OFFSET ?",
+                join_args + args + [limit, offset]).fetchall()
+            keys = [r["stack_key"] for r in rows]
+            if keys:
+                ph = ",".join("?" * len(keys))
+                crows = conn.execute(
+                    f"SELECT stack_key, COUNT(*) AS n FROM ("
+                    f"SELECT {key} AS stack_key FROM photos p{join_sql}{wsql}) "
+                    f"WHERE stack_key IN ({ph}) GROUP BY stack_key",
+                    join_args + args + keys).fetchall()
+                counts = {r["stack_key"]: r["n"] for r in crows}
+        else:
+            total = conn.execute(
+                f"SELECT COUNT(*) FROM photos p{join_sql}{wsql}",
+                join_args + args).fetchone()[0]
+            rows = conn.execute(
+                f"SELECT {cols} FROM photos p{join_sql}{wsql} "
+                f"ORDER BY {order} {direction}, p.id LIMIT ? OFFSET ?",
+                join_args + args + [limit, offset]).fetchall()
         items = [_row_to_photo(r) for r in rows]
+        if stacked:
+            for it in items:
+                it["stack_count"] = counts.get(it.get("stack_key"), 1)
+                it.pop("rn", None)
         _attach_keywords(conn, items)
         return {"items": items, "total": total, "limit": limit, "offset": offset}
     finally:
@@ -624,13 +676,14 @@ def photo_paths_by_ids(photo_ids):
 
 
 def photos_sharing_stem(path):
-    """RAW+JPEG 同 stem 共用 sidecar：返回同目录同 basename 的所有行。"""
+    """RAW+JPEG 同 stem 共用 sidecar / 同一堆叠：返回同目录同 basename 的所有行。"""
     path = norm_path(path)
     stem = os.path.splitext(path)[0]
     conn = _connect()
     try:
         rows = conn.execute(
-            "SELECT id, path FROM photos WHERE path LIKE ? ESCAPE '\\' COLLATE NOCASE",
+            "SELECT id, path, name, ext, is_raw, size, online FROM photos "
+            "WHERE path LIKE ? ESCAPE '\\' COLLATE NOCASE",
             (_like_escape(stem) + ".%",)).fetchall()
         return [dict(r) for r in rows]
     finally:

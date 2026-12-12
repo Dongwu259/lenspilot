@@ -114,6 +114,10 @@ const Catalog = {
     $('cat-show-offline').addEventListener('change', (e) => {
       this.includeOffline = e.target.checked; this.loadPhotos(true);
     });
+    $('cat-stack').addEventListener('change', (e) => {
+      this.stacked = e.target.checked; this.loadPhotos(true);
+    });
+    $('cat-batch-tone').addEventListener('click', () => this.batchAiTone());
 
     // 侧栏 delegation（root 操作 / 收藏夹 / 智能收藏 / 关键词 / 文件夹）
     $('cat-root-list').addEventListener('click', (e) => this._onSideClick(e, 'root'));
@@ -166,6 +170,7 @@ const Catalog = {
     this.labelFilter = s.label || '';
     this.flagFilter = s.flag || '';
     this.aiFilter = s.ai || '';
+    this.stacked = s.stacked !== undefined ? !!s.stacked : true;
   },
 
   _saveState() {
@@ -175,7 +180,7 @@ const Catalog = {
         smartId: this.smartId, keyword: this.keywordFilter, sort: this.sort,
         desc: this.desc, includeOffline: this.includeOffline,
         ratingMin: this.ratingMin, label: this.labelFilter, flag: this.flagFilter,
-        ai: this.aiFilter,
+        ai: this.aiFilter, stacked: this.stacked,
       }});
     } catch (_) {}
   },
@@ -216,6 +221,7 @@ const Catalog = {
     if ($('cat-filter-ai')) $('cat-filter-ai').value = this.aiFilter || '';
     if ($('cat-sort')) $('cat-sort').value = this.sort || 'date';
     if ($('cat-show-offline')) $('cat-show-offline').checked = !!this.includeOffline;
+    if ($('cat-stack')) $('cat-stack').checked = !!this.stacked;
   },
 
   async refreshAll() {
@@ -285,7 +291,8 @@ const Catalog = {
     const offset = this.offset;
     try {
       const params = { limit: this.limit, offset,
-        sort: this.sort, desc: this.desc, include_offline: !!this.includeOffline };
+        sort: this.sort, desc: this.desc, include_offline: !!this.includeOffline,
+        stacked: !!this.stacked };
       if (this.smartId) {
         params.smart_collection_id = this.smartId;
       } else {
@@ -495,16 +502,24 @@ const Catalog = {
     this._loadThumbs();
   },
 
+  _thumbUrl(item, thumb) {
+    const v = item && item._tv ? `&v=${item._tv}` : '';
+    return `local-image://x/?p=${encodeURIComponent(thumb || (item && item.thumb) || '')}${v}`;
+  },
+
   _cardHtml(it, i) {
     const stars = Number(it.rating) || 0;
     const selected = this.selected.has(it.id);
     const thumb = it.thumb
-      ? `<img src="local-image://x/?p=${encodeURIComponent(it.thumb)}" loading="lazy" alt="">`
+      ? `<img src="${this._thumbUrl(it)}" loading="lazy" alt="">`
       : `<i class="ph ${it.is_raw ? 'ph-film-strip' : 'ph-image'} cat-card-icon"></i>`;
     const flagIcon = it.flag === 1 ? '<span class="cat-flag cat-flag-pick"><i class="ph ph-check"></i></span>'
       : it.flag === -1 ? '<span class="cat-flag cat-flag-reject"><i class="ph ph-x"></i></span>' : '';
     const labelDot = it.label
       ? `<span class="cat-label-dot" data-label="${this._esc(it.label)}" title="${this._esc(this._labelI18n(it.label))}"></span>` : '';
+    const stack = Number(it.stack_count) > 1
+      ? `<span class="cat-card-stack" title="${this._esc(t('catStackHint', { n: it.stack_count }))}">
+          <i class="ph ph-stack"></i>${it.stack_count}</span>` : '';
     const aiScore = it.ai_score != null ? Number(it.ai_score) : null;
     const aiBadge = aiScore != null
       ? `<span class="cat-card-ai ${this._aiClass(aiScore)} ${it.ai_keep === 1 ? 'ai-pick' : it.ai_keep === -1 ? 'ai-reject' : ''}"
@@ -513,6 +528,7 @@ const Catalog = {
     return `<div class="cat-card ${selected ? 'selected' : ''} ${it.online ? '' : 'offline'}" data-index="${i}" data-id="${it.id}">
       <div class="cat-card-thumb">
         ${thumb}
+        ${stack}
         ${stars ? `<span class="cat-card-stars">${'★'.repeat(stars)}</span>` : ''}
         ${labelDot}
         ${flagIcon}
@@ -588,7 +604,7 @@ const Catalog = {
     if (!card) return;
     const old = card.querySelector('img, .cat-card-icon');
     const img = document.createElement('img');
-    img.src = `local-image://x/?p=${encodeURIComponent(thumb)}`;
+    img.src = this._thumbUrl(item, thumb);
     img.loading = 'lazy';
     img.alt = '';
     if (old) old.replaceWith(img); else card.prepend(img);
@@ -633,13 +649,13 @@ const Catalog = {
     this._$('cat-insp-name').textContent = it.name;
     this._$('cat-insp-path').textContent = it.path;
     const img = this._$('cat-insp-thumb');
-    if (it.thumb) img.src = `local-image://x/?p=${encodeURIComponent(it.thumb)}`;
+    if (it.thumb) img.src = this._thumbUrl(it);
     else {
       img.removeAttribute('src');
       window.api.sendCommand('get_thumbnail', { path: it.path }).then(r => {
         if (r && r.thumb_path) {
           it.thumb = r.thumb_path;
-          img.src = `local-image://x/?p=${encodeURIComponent(it.thumb_path)}`;
+          img.src = this._thumbUrl(it);
         }
       }).catch(() => {});
     }
@@ -655,6 +671,47 @@ const Catalog = {
     this._renderKeywordChips(it);
     this._renderExif(it);
     this._renderInspectorCollections(it);
+    this._renderStackBlock(it);
+  },
+
+  // 堆叠成员：同 stem 的 RAW+JPEG 只在网格里显示主图，这里给出全部成员
+  _renderStackBlock(it) {
+    const el = this._$('cat-insp-stack');
+    if (!el) return;
+    if (!(Number(it.stack_count) > 1)) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+      return;
+    }
+    el.classList.remove('hidden');
+    const members = it._stack || [];
+    if (!members.length) {
+      el.innerHTML = `<div class="cat-insp-label">${t('catStackMembers', { n: it.stack_count })}</div>
+        <div class="cat-stack-chips"><span class="cat-stack-loading">…</span></div>`;
+      window.api.sendCommand('catalog_photo', { photo_id: it.id }).then(r => {
+        if (r && r.photo && r.photo.stack) {
+          it._stack = r.photo.stack;
+          if (this._singleItem() === it) this._renderStackBlock(it);
+        }
+      }).catch(() => {});
+      return;
+    }
+    el.innerHTML = `<div class="cat-insp-label">${t('catStackMembers', { n: members.length })}
+        <span class="cat-stack-hint">${t('catStackOpenHint')}</span></div>
+      <div class="cat-stack-chips">${members.map(m => `
+        <button class="cat-stack-chip ${m.id === it.id ? 'active' : ''}" data-id="${m.id}"
+          title="${this._esc(m.path)}">
+          <i class="ph ${m.is_raw ? 'ph-film-strip' : 'ph-image'}"></i>
+          ${this._esc(String(m.ext || '').replace('.', '').toUpperCase())}
+        </button>`).join('')}</div>`;
+    el.querySelectorAll('.cat-stack-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const mid = Number(btn.dataset.id);
+        if (mid === Number(it.id)) return;
+        const m = members.find(x => Number(x.id) === mid);
+        if (m) PhotoEdit.open(m.path);
+      });
+    });
   },
 
   // ── 流程衔接 / 文件操作 ─────────────────────────────────────────────
@@ -673,8 +730,10 @@ const Catalog = {
     const has = this.selected.size > 0;
     const exp = this._$('cat-export');
     const wb = this._$('cat-workbench');
+    const tone = this._$('cat-batch-tone');
     if (exp) exp.disabled = !has;
     if (wb) wb.disabled = !has;
+    if (tone) tone.disabled = !has || !!this._toneAct;
     const cull = this._$('cat-cull');
     if (cull) cull.disabled = !this._currentFolderPath();
   },
@@ -708,6 +767,72 @@ const Catalog = {
 
   _selectedPaths() { return this._selectedItems().map(it => it.path); },
 
+  // ── 整批 AI 定调：目录里选中 → 逐张预测参数 → 写 edits + 刷新缩略图 ──
+  async batchAiTone() {
+    const items = this._selectedItems();
+    if (!items.length) return;
+    const paths = items.map(it => it.path);
+    const ok = await Modal.showConfirm(t('catBatchTone'), t('catBatchToneConfirm', { n: paths.length }));
+    if (!ok) return;
+    const previous = {};
+    const taskId = 'cattone-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const act = (typeof Activity !== 'undefined')
+      ? Activity.start({
+        title: t('catBatchTone'),
+        detail: t('catBatchToneProgress', { done: 0, total: paths.length }),
+        total: paths.length, cancelable: true,
+        onCancel: () => {
+          window.api.sendCommand('cancel_batch_task', { task_id: taskId }).catch(() => {});
+        },
+      }) : '';
+    this._toneAct = act;
+    try {
+      await Promise.all(paths.map(async p => {
+        try {
+          const r = await window.api.sendCommand('get_edits', { path: p });
+          previous[p] = (r && r.edits) ? r.edits : {};
+        } catch (_) { previous[p] = {}; }
+      }));
+      const r = await window.api.sendCommand('batch_auto_tone', {
+        paths, engine: 'distill', strength: 1.0, task_id: taskId,
+      });
+      if (r && r.error) throw new Error(r.error);
+      if (r.cancelled) {
+        const msg = t('catBatchToneCancelled', { ok: r.processed || 0 });
+        App.toast(msg, 'warning');
+        if (act && typeof Activity !== 'undefined') Activity.markCancelled(act);
+      } else {
+        const msg = t('catBatchToneDone', { ok: r.processed || 0, fail: r.failed || 0 });
+        App.toast(msg, r.failed ? 'warning' : 'success');
+        if (act && typeof Activity !== 'undefined') Activity.finish(act, { detail: msg });
+      }
+      // 缩略图已由后端重画：换版本号让 <img> 重新取图
+      const ts = Date.now();
+      for (const it of items) {
+        it._tv = ts;
+        it.thumb = '';
+        it._thumbTried = false;
+      }
+      this._renderGrid();
+      this._renderSelection();
+      this._loadThumbs();
+      if (r.processed && typeof App !== 'undefined' && App.pushUndo) {
+        App.pushUndo(t('catBatchToneUndo', { count: r.processed }), async () => {
+          for (const [p, edits] of Object.entries(previous)) {
+            try { await window.api.sendCommand('save_edits', { path: p, edits }); }
+            catch (_) { /* best effort */ }
+          }
+        });
+      }
+    } catch (e) {
+      if (act && typeof Activity !== 'undefined') Activity.fail(act, String(e.message || e));
+      App.toast(t('catBatchToneFail') + ': ' + (e.message || e), 'error');
+    } finally {
+      this._toneAct = null;
+      this._syncToolbar();
+    }
+  },
+
   previewSelected() {
     const items = this._selectedItems();
     if (!items.length) return;
@@ -731,12 +856,16 @@ const Catalog = {
       const r = await window.api.sendCommand('catalog_rename_photo',
         { photo_id: item.id, new_name: name });
       this._thumbCache.delete(item.path);
-      const idx = this.items.findIndex(it => it.id === item.id);
-      if (idx >= 0 && r.photo) {
-        this.items[idx] = Object.assign(this.items[idx], r.photo, { thumb: '', _thumbTried: false });
+      if (Number(item.stack_count) > 1) {
+        await this.loadPhotos(true);       // 整组改名：重拉（两组行都会变）
+      } else {
+        const idx = this.items.findIndex(it => it.id === item.id);
+        if (idx >= 0 && r.photo) {
+          this.items[idx] = Object.assign(this.items[idx], r.photo, { thumb: '', _thumbTried: false });
+        }
+        this._renderGrid();
+        this._renderSelection();
       }
-      this._renderGrid();
-      this._renderSelection();
       this.loadKeywords();
       App.toast(t('catRenamed', { name }), 'success');
       if (r.errors && r.errors.length) {
@@ -750,13 +879,16 @@ const Catalog = {
   async deleteSelected() {
     const items = this._selectedItems();
     if (!items.length) return;
+    // 堆叠卡片按组选，实际删除的是组内所有文件（同 stem 的 RAW+JPEG）
+    const totalFiles = items.reduce((n, it) => n + Math.max(1, Number(it.stack_count) || 1), 0);
     const ok = await Modal.showConfirm(t('catDeleteFiles'),
-      t('catDeleteFilesHint', { n: items.length }), t('catDelete'), t('cancel'));
+      t('catDeleteFilesHint', { n: totalFiles }), t('catDelete'), t('cancel'));
     if (!ok) return;
     const ids = items.map(it => it.id);
     const paths = items.map(it => it.path);
     try {
-      const r = await window.api.sendCommand('catalog_delete_photos', { photo_ids: ids });
+      const r = await window.api.sendCommand('catalog_delete_photos',
+        { photo_ids: ids, include_stack: true });
       this.selected.clear();
       paths.forEach(p => this._thumbCache.delete(p));
       this.offset = 0;
@@ -1210,6 +1342,15 @@ const Catalog = {
         if (txt) txt.textContent = t('catImportProgress', { done, total });
         const pct = total ? (done / total) * 100 : 0;
         this._setImportProgress(pct, total ? `${done}/${total}` : '');
+      }
+      return;
+    }
+    if (name === 'batch_tone_progress') {
+      if (this._toneAct && typeof Activity !== 'undefined') {
+        const done = data.done || 0, total = data.total || this._toneAct.total || 0;
+        Activity.update(this._toneAct, {
+          done, detail: t('catBatchToneProgress', { done, total }),
+        });
       }
       return;
     }

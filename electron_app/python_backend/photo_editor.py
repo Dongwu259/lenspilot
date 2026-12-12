@@ -19,7 +19,7 @@ from PIL import Image, ImageEnhance
 import numpy as np
 
 from service import send_event, send_log
-from model_loader import _load_image_rgb, make_thumbnail
+from model_loader import _load_image_rgb, make_thumbnail, invalidate_thumbnail
 import command_registry
 from command_registry import command
 
@@ -646,38 +646,12 @@ def _dedupe_variants(pairs, limit=3):
 
 
 
-@command("auto_tone_editor", "editor",
-         "[编辑器/AI] AI 自动修图：lr-v1 蒸馏大脑（用户 LR 风格）优先，降级 auto→suggest；"
-         "返回预览与 9 字段参数快照（不改像素，配合 save_edits 持久化）；"
-         "个性化记忆参与时附 auto_tone.memory 元信息与建议变体 top-3。",
-         params_schema={"type": "object", "properties": {
-             "path": {"type": "string", "description": "照片绝对路径"},
-             "engine": {"type": "string", "description": "distill/auto/suggest，默认 auto"},
-             "strength": {"type": "number", "description": "0-1 强度，默认 1.0"}},
-          "required": ["path"], "additionalProperties": False},
-         agent_tool=True, workfolder_paths=["path"])
-def handle_auto_tone_editor(params):
-    """AI 自动修图：对源文件预测一次 LR 式调色参数，返回预览 + 参数快照。
+def _predict_auto_tone(path, engine, strength):
+    """auto_tone_editor 的预测段：distill → auto → suggest 降级链，不改像素。
 
-    engine=distill：lr-v1 蒸馏大脑（用户 LR 修图风格，Qwen3-VL-4B+LoRA +
-    P67 Inspector 诊断文字），带决策叙事（scene/reasoning/summary）回传；
-    engine=auto：photo_s auto-tone 插件预测 9 字段（权重未就绪自动降级
-    suggest，绝不隐式下载 GB 级权重）；engine=suggest：零模型规则层。
-    降级链 distill → auto → suggest，任何一层失败自动下落。
-    本 handler 不改像素——参数经返回值进 edits 持久化（save_edits），预览/
-    导出统一走 apply_edits 的 auto_tone 键应用（全分辨率、可重放）。
+    返回 (used_engine, options, confidence, warnings, narrative, model_version)。
+    预测失败抛 ValueError（调用方转成 {"error": ...}）。
     """
-    path = params.get("path", "")
-    if not path or not os.path.exists(path):
-        return {"error": "Invalid path"}
-    try:
-        strength = max(0.0, min(1.0, float(params.get("strength", 1.0) or 1.0)))
-    except (TypeError, ValueError):
-        strength = 1.0
-    engine = str(params.get("engine", "auto") or "auto").strip().lower()
-    if engine not in ("auto", "suggest", "distill"):
-        engine = "auto"
-
     used_engine = engine
     options, confidence, warnings = {}, 0.0, []
     narrative = None
@@ -740,21 +714,61 @@ def handle_auto_tone_editor(params):
         try:
             from photo_s.suggest import suggest_file
             s = suggest_file(path, scale=strength)
-            if not s.get("ok"):
-                return {"error": s.get("error") or "suggest failed"}
-            # suggest 产出 ProcessOptions 字段名(ev/highlight_recovery/levels...)，
-            # 映射到 9 字段参数协议（apply_auto_tone_params 的词汇表）；无等价项丢弃
-            _FIELD_MAP = {"ev": "exposure"}
-            options = {_FIELD_MAP.get(k, k): v for k, v in (s.get("suggested") or {}).items()
-                       if _FIELD_MAP.get(k, k) in ("exposure", "contrast", "saturation",
-                                                   "vibrance", "wb_temp", "wb_tint",
-                                                   "clarity", "texture", "dehaze")}
-            for r in (s.get("reasons") or [])[:5]:
-                advice = r.get("advice") or ""
-                if advice:
-                    warnings.append(advice)
         except Exception as e:
-            return {"error": f"predict failed: {e}"}
+            raise ValueError(f"predict failed: {e}")
+        if not s.get("ok"):
+            raise ValueError(s.get("error") or "suggest failed")
+        # suggest 产出 ProcessOptions 字段名(ev/highlight_recovery/levels...)，
+        # 映射到 9 字段参数协议（apply_auto_tone_params 的词汇表）；无等价项丢弃
+        _FIELD_MAP = {"ev": "exposure"}
+        options = {_FIELD_MAP.get(k, k): v for k, v in (s.get("suggested") or {}).items()
+                   if _FIELD_MAP.get(k, k) in ("exposure", "contrast", "saturation",
+                                               "vibrance", "wb_temp", "wb_tint",
+                                               "clarity", "texture", "dehaze")}
+        for r in (s.get("reasons") or [])[:5]:
+            advice = r.get("advice") or ""
+            if advice:
+                warnings.append(advice)
+    return used_engine, options, confidence, warnings, narrative, model_version
+
+
+@command("auto_tone_editor", "editor",
+         "[编辑器/AI] AI 自动修图：lr-v1 蒸馏大脑（用户 LR 风格）优先，降级 auto→suggest；"
+         "返回预览与 9 字段参数快照（不改像素，配合 save_edits 持久化）；"
+         "个性化记忆参与时附 auto_tone.memory 元信息与建议变体 top-3。",
+         params_schema={"type": "object", "properties": {
+             "path": {"type": "string", "description": "照片绝对路径"},
+             "engine": {"type": "string", "description": "distill/auto/suggest，默认 auto"},
+             "strength": {"type": "number", "description": "0-1 强度，默认 1.0"}},
+          "required": ["path"], "additionalProperties": False},
+         agent_tool=True, workfolder_paths=["path"])
+def handle_auto_tone_editor(params):
+    """AI 自动修图：对源文件预测一次 LR 式调色参数，返回预览 + 参数快照。
+
+    engine=distill：lr-v1 蒸馏大脑（用户 LR 修图风格，Qwen3-VL-4B+LoRA +
+    P67 Inspector 诊断文字），带决策叙事（scene/reasoning/summary）回传；
+    engine=auto：photo_s auto-tone 插件预测 9 字段（权重未就绪自动降级
+    suggest，绝不隐式下载 GB 级权重）；engine=suggest：零模型规则层。
+    降级链 distill → auto → suggest，任何一层失败自动下落。
+    本 handler 不改像素——参数经返回值进 edits 持久化（save_edits），预览/
+    导出统一走 apply_edits 的 auto_tone 键应用（全分辨率、可重放）。
+    """
+    path = params.get("path", "")
+    if not path or not os.path.exists(path):
+        return {"error": "Invalid path"}
+    try:
+        strength = max(0.0, min(1.0, float(params.get("strength", 1.0) or 1.0)))
+    except (TypeError, ValueError):
+        strength = 1.0
+    engine = str(params.get("engine", "auto") or "auto").strip().lower()
+    if engine not in ("auto", "suggest", "distill"):
+        engine = "auto"
+
+    try:
+        used_engine, options, confidence, warnings, narrative, model_version = \
+            _predict_auto_tone(path, engine, strength)
+    except Exception as e:
+        return {"error": str(e)}
 
     # 预览：缩略图上应用参数（快）；全分辨率应用统一走 apply_edits。
     # 解码走开发段基线（RAW），保证预览与最终 apply_edits 所见一致。
@@ -814,8 +828,108 @@ def handle_auto_tone_editor(params):
             "auto_tone": auto_tone}
 
 
-# ── Color space detection ──
+@command("batch_auto_tone", "editor",
+         "[编辑器/AI] 整批 AI 定调：逐张预测调色参数并写回 edits（可取消）。",
+         params_schema={"type": "object", "properties": {
+             "paths": {"type": "array", "items": {"type": "string"}},
+             "engine": {"type": "string", "description": "distill/auto/suggest，默认 distill"},
+             "strength": {"type": "number", "description": "0-1 强度，默认 1.0"},
+             "task_id": {"type": "string", "description": "可取消任务 id"}},
+          "required": ["paths"], "additionalProperties": False},
+         destructive=True)
+def handle_batch_auto_tone(params):
+    """逐张预测 AI 定调参数并写入各自 edits（不改裁剪/蒙版/几何）。
 
+    与 auto_tone_editor 共用预测链（distill → auto → suggest）和记忆层；
+    每张照片的 auto_tone 快照独立，批量不做"一张参数套全场"。
+    """
+    paths = params.get("paths") or []
+    if not paths:
+        return {"error": "缺少 paths"}
+    engine = str(params.get("engine", "distill") or "distill").strip().lower()
+    if engine not in ("auto", "suggest", "distill"):
+        engine = "distill"
+    try:
+        strength = max(0.0, min(1.0, float(params.get("strength", 1.0) or 1.0)))
+    except (TypeError, ValueError):
+        strength = 1.0
+    task_id = str(params.get("task_id") or "")
+
+    mem_blend = None
+    try:
+        from edit_memory import blend_with_prior as mem_blend, enabled as _mem_enabled
+    except Exception:
+        mem_blend = None
+        _mem_enabled = lambda: False
+
+    total = len(paths)
+    processed, failed, failed_paths = 0, 0, []
+    cancelled = False
+    for i, p in enumerate(paths):
+        if _batch_is_cancelled(task_id):
+            cancelled = True
+            break
+        try:
+            if not os.path.exists(p):
+                raise FileNotFoundError(p)
+            used, options, confidence, warnings, _narr, mv = \
+                _predict_auto_tone(p, engine, strength)
+            if not options:
+                raise ValueError("没有预测到参数")
+            target = load_edits(p)
+            if not isinstance(target, dict):
+                target = {}
+            # 记忆层与单张 AI 修图保持一致（best-effort，失败就用先验）
+            if mem_blend is not None:
+                try:
+                    if _mem_enabled():
+                        from photo_stats import compute_stats
+                        img0, _a, _b = _load_edit_base(p, target, max_side=800)
+                        if img0 is not None:
+                            blend = mem_blend(options, compute_stats(img0),
+                                              batch=os.path.dirname(p), beta=0.5)
+                            if blend.get("used_memory") and blend.get("params"):
+                                options = blend["params"]
+                except Exception:
+                    pass
+            at = {"engine": used, "options": options,
+                  "confidence": round(float(confidence or 0.0), 3),
+                  "strength": strength, "warnings": warnings or []}
+            if mv:
+                at["model_version"] = mv
+            target["auto_tone"] = at
+            save_edits(p, target)
+            try:
+                img, _sw, _sh = _load_edit_base(p, target, max_side=1280)
+                if img is not None:
+                    out, _thumb_scale = render_edit_thumbnail(
+                        img, target,
+                        cancel_check=lambda: _batch_is_cancelled(task_id))
+                    invalidate_thumbnail(p)   # 否则 make_thumbnail 直接复用旧图
+                    make_thumbnail(out, p)
+            except OperationCancelled:
+                raise
+            except Exception:
+                pass
+            processed += 1
+        except OperationCancelled:
+            cancelled = True
+            break
+        except Exception as e:
+            failed += 1
+            failed_paths.append({"path": p, "error": str(e)})
+        send_event("batch_tone_progress",
+                   {"done": i + 1, "total": total,
+                    "path": os.path.basename(p), "ok": processed})
+    _batch_clear_cancel(task_id)
+    send_log(f"整批 AI 定调{cancelled and '（已取消）' or ''}: "
+             f"{processed} 成功 / {failed} 失败",
+             "info" if not failed and not cancelled else "warn")
+    return {"ok": True, "cancelled": cancelled, "processed": processed,
+            "failed": failed, "failed_paths": failed_paths[:50]}
+
+
+# ── Color space detection ──
 @command("get_image_info", "editor",
          "[编辑器] 读取照片的色彩空间 / 尺寸 / EXIF 摘要。只读。",
          params_schema={"type": "object", "properties": {

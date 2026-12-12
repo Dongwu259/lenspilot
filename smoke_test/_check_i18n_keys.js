@@ -72,6 +72,10 @@ const keys = [
   'catDeleted', 'catDeleteFailed', 'catNeedFolder', 'catExportUnavailable', 'catAutoImported',
   'catFilterAi', 'catAiAll', 'catAiScored', 'catAiUnscored', 'catAiPick', 'catAiReject',
   'catSortAi', 'catAiScore', 'catAiKeep',
+  // 0.11: RAW+JPEG 堆叠 / 整批 AI 定调
+  'catStack', 'catStackHint', 'catStackMembers', 'catStackOpenHint',
+  'catBatchTone', 'catBatchToneTitle', 'catBatchToneConfirm', 'catBatchToneProgress',
+  'catBatchToneDone', 'catBatchToneCancelled', 'catBatchToneFail', 'catBatchToneUndo',
 ];
 const missing = [];
 for (const k of keys) {

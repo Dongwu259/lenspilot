@@ -1166,6 +1166,7 @@
             <button id="cat-rescan" class="btn btn-outline btn-sm" disabled><i class="ph ph-arrows-clockwise"></i> <span data-i18n="catRescan">重新扫描</span></button>
             <span class="cat-sep"></span>
             <button id="cat-export" class="btn btn-outline btn-sm" disabled><i class="ph ph-export"></i> <span data-i18n="catExport">批量导出</span></button>
+            <button id="cat-batch-tone" class="btn btn-outline btn-sm" disabled data-i18n-title="catBatchToneTitle" title="对选中的照片逐张做 AI 定调（写回修图参数并刷新缩略图）"><i class="ph ph-magic-wand"></i> <span data-i18n="catBatchTone">整批 AI 定调</span></button>
             <button id="cat-workbench" class="btn btn-outline btn-sm" disabled><i class="ph ph-stack"></i> <span data-i18n="catToWorkbench">加入工作台</span></button>
             <button id="cat-cull" class="btn btn-outline btn-sm" disabled><i class="ph ph-brain"></i> <span data-i18n="catCull">AI选片</span></button>
             <span class="cat-spacer"></span>
@@ -1206,6 +1207,7 @@
               <option value="ai" data-i18n="catSortAi">AI 分数</option>
               <option value="imported" data-i18n="catSortImported">导入时间</option>
             </select>
+            <label class="cat-check"><input type="checkbox" id="cat-stack" checked> <span data-i18n="catStack">堆叠 RAW+JPEG</span></label>
             <label class="cat-check"><input type="checkbox" id="cat-show-offline"> <span data-i18n="catShowOffline">显示离线</span></label>
           </div>
           <div id="cat-import-bar" class="cat-import-bar hidden">
@@ -1247,6 +1249,7 @@
               <div id="cat-insp-content" class="hidden">
                 <div class="cat-insp-thumb-wrap"><img id="cat-insp-thumb" alt=""><span id="cat-insp-badge" class="cat-insp-badge hidden">离线</span></div>
                 <div id="cat-insp-name" class="cat-insp-name"></div>
+                <div id="cat-insp-stack" class="cat-insp-stack hidden"></div>
                 <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catPersonalRating">个人星级</div><div id="cat-insp-stars" class="cat-stars"></div></div>
                 <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catColorLabel">色标</div><div id="cat-insp-labels" class="cat-labels"></div></div>
                 <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catFlag">旗标</div><div id="cat-insp-flags" class="cat-flags"></div></div>

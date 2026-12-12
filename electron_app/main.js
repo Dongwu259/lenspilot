@@ -477,7 +477,7 @@ const ALLOWED_COMMANDS = new Set([
   'mask_preview',
   'apply_preset_thumbnails',
   'batch_apply_edits', 'batch_export_edited', 'cancel_batch_task',
-  'batch_apply_preset',
+  'batch_apply_preset', 'batch_auto_tone',
   'list_editor_presets', 'save_editor_preset', 'delete_editor_preset',
   'import_xmp_presets', 'export_xmp_preset',
 

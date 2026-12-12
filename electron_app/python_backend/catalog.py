@@ -379,43 +379,93 @@ def handle_catalog_rename_photo(params):
     if os.path.exists(new_path):
         raise ValueError(f"目标文件已存在: {new_name}")
 
-    old_sidecars = _sidecars(old_path)
-    new_sidecars = _sidecars(new_path)
-    os.rename(old_path, new_path)
-    moved, errors = [], []
-    for src, dst in zip(old_sidecars, new_sidecars):
+    # RAW+JPEG 同 stem 是同一个堆叠：整组一起改名，避免拆散
+    # （扩展名各自保留；用户改主图扩展名时按新名字走）
+    new_stem = os.path.splitext(new_name)[0]
+    if not new_stem:
+        raise ValueError("文件名非法")
+    plan = [(int(pid), old_path, new_name)]
+    for s in db.photos_sharing_stem(old_path):
+        if s["id"] == int(pid):
+            continue
+        sp = s["path"]
+        s_ext = os.path.splitext(sp)[1]
+        target = db.norm_path(os.path.join(os.path.dirname(sp), new_stem + s_ext))
+        if os.path.normcase(target) == os.path.normcase(sp):
+            continue
+        if os.path.exists(target):
+            raise ValueError(f"目标文件已存在: {os.path.basename(target)}")
+        plan.append((s["id"], sp, os.path.basename(target)))
+    targets = [os.path.normcase(db.norm_path(os.path.join(directory, n)))
+               for _, _, n in plan]
+    if len(set(targets)) != len(targets):
+        raise ValueError("改名后堆叠成员会重名，请只改文件名前缀")
+
+    moved, errors, updated, seen_sidecars = [], [], [], set()
+    for sid, src, target_name in plan:
         if not os.path.isfile(src):
+            errors.append({"path": src, "error": "文件不存在（可能已离线）"})
             continue
-        if os.path.exists(dst):
-            errors.append({"sidecar": src, "error": "目标 sidecar 已存在，未覆盖"})
-            continue
+        dst = db.norm_path(os.path.join(directory, target_name))
         try:
-            os.replace(src, dst)
-            moved.append(dst)
+            os.rename(src, dst)
         except Exception as e:
-            errors.append({"sidecar": src, "error": str(e)})
-    st = os.stat(new_path)
+            errors.append({"path": src, "error": str(e)})
+            continue
+        for s_src, s_dst in zip(_sidecars(src), _sidecars(dst)):
+            if not os.path.isfile(s_src):
+                continue
+            key = os.path.normcase(s_dst)
+            if key in seen_sidecars:
+                continue          # RAW+JPEG 共用的 sidecar 只搬一次
+            if os.path.exists(s_dst):
+                errors.append({"sidecar": s_src, "error": "目标 sidecar 已存在，未覆盖"})
+                continue
+            try:
+                os.replace(s_src, s_dst)
+                moved.append(s_dst)
+                seen_sidecars.add(key)
+            except Exception as e:
+                errors.append({"sidecar": s_src, "error": str(e)})
+        st = os.stat(dst)
+        dst_ext = os.path.splitext(target_name)[1].lower()
+        updated.append(db.photo_update_path_meta(
+            sid, dst, target_name, dst_ext, st.st_size, int(st.st_mtime),
+            dst_ext in RAW_EXTS))
     try:
         from photo_scorer import invalidate_dir_cache
-        invalidate_dir_cache(old_path, new_path)
+        invalidate_dir_cache(*[u["path"] for u in updated if u])
     except Exception:
         pass
-    photo = db.photo_update_path_meta(
-        int(pid), new_path, new_name, ext, st.st_size, int(st.st_mtime),
-        ext in RAW_EXTS)
-    send_log(f"[目录] 重命名 {os.path.basename(old_path)} → {new_name}", "info")
-    return {"ok": True, "photo": photo, "sidecars": moved, "errors": errors}
+    primary = next((u for u in updated if u and u["id"] == int(pid)), None)
+    send_log(f"[目录] 重命名 {os.path.basename(old_path)} → {new_name}"
+             + (f"（同组 {len(updated)} 个文件）" if len(updated) > 1 else ""), "info")
+    return {"ok": True, "photo": primary, "renamed": updated,
+            "sidecars": moved, "errors": errors}
 
 
 @command("catalog_delete_photos", "catalog",
-         "[目录] 删除磁盘照片文件（连带 sidecar）并从目录移除；不可恢复。",
+         "[目录] 删除磁盘照片文件（连带 sidecar）并从目录移除；不可恢复。"
+         "include_stack=true 时同 stem 的 RAW+JPEG 整组删除。",
          params_schema={"type": "object", "properties": {
-             "photo_ids": {"type": "array", "items": {"type": "integer"}}},
+             "photo_ids": {"type": "array", "items": {"type": "integer"}},
+             "include_stack": {"type": "boolean",
+                               "description": "连堆叠成员（同目录同 stem）一起删"}},
              "required": ["photo_ids"]}, destructive=True)
 def handle_catalog_delete_photos(params):
     ids = _id_list(params)
     if not ids:
         raise ValueError("photo_ids required")
+    if params.get("include_stack"):
+        expanded = list(ids)
+        for pid in ids:
+            item = db.photo_get(pid)
+            if not item:
+                continue
+            for s in db.photos_sharing_stem(item["path"]):
+                if s["id"] not in expanded:
+                    expanded.append(s["id"])
+        ids = expanded
     deleted, errors, mutated = 0, [], []
     for pid in ids:
         item = db.photo_get(pid)
@@ -497,6 +547,8 @@ def handle_catalog_folders(params):
              "rating_eq": {"type": "integer"}, "label": {"type": "string"},
              "flag": {"type": "string"}, "query": {"type": "string"},
              "include_offline": {"type": "boolean"},
+             "stacked": {"type": "boolean",
+                         "description": "RAW+JPEG 同 stem 折叠成一组，RAW 为主图"},
              "sort": {"type": "string"}, "desc": {"type": "boolean"},
              "limit": {"type": "integer"}, "offset": {"type": "integer"}}})
 def handle_catalog_photos(params):
@@ -549,13 +601,14 @@ def handle_catalog_photos(params):
         ai_min=ai_min,
         ai_keep=merged.get("ai_keep"),
         ai_state=merged.get("ai_state"),
+        stacked=bool(params.get("stacked")),
     )
     res["ok"] = True
     return res
 
 
 @command("catalog_photo", "catalog",
-         "[目录] 单张照片完整目录记录（含关键词与所属收藏夹）。",
+         "[目录] 单张照片完整目录记录（含关键词、收藏夹与堆叠成员）。",
          params_schema={"type": "object", "properties": {
              "photo_id": {"type": "integer"}}, "required": ["photo_id"]})
 def handle_catalog_photo(params):
@@ -565,6 +618,18 @@ def handle_catalog_photo(params):
     item = db.photo_get(int(pid))
     if not item:
         raise ValueError(f"照片不在目录中: {pid}")
+    # 堆叠成员（同目录同 stem）：RAW 在前，UI 用来切换/展开
+    members = db.photos_sharing_stem(item["path"])
+    if len(members) > 1:
+        members.sort(key=lambda m: (0 if m.get("is_raw") else 1, m["path"].lower()))
+        item["stack"] = [{
+            "id": m["id"], "name": m["name"], "path": m["path"], "ext": m["ext"],
+            "is_raw": bool(m.get("is_raw")), "size": m.get("size"),
+            "online": bool(m.get("online")),
+        } for m in members]
+        item["stack_count"] = len(members)
+    else:
+        item["stack_count"] = 1
     return {"ok": True, "photo": item}
 
 

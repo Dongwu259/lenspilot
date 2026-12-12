@@ -1056,6 +1056,18 @@ def cached_thumbnail(src_path):
         return ''
 
 
+def invalidate_thumbnail(src_path):
+    """丢弃缓存缩略图；下一次 make_thumbnail 按新像素重画（批量调色后用）。"""
+    try:
+        p = _thumb_path_for(src_path)
+        if os.path.exists(p):
+            os.remove(p)
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def make_thumbnail(pil_img, src_path):
     """Generate (or reuse) a cached JPEG thumbnail for src_path.
 
