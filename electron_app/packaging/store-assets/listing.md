@@ -273,22 +273,22 @@ Bundled third-party open-source components remain under their respective license
 
 已确认：全部市场；商店一览只加中英文；显示名 `Lenspilot灵摄`；截图由我生成 5 张 1920×1080。
 
-## 截图（中文 / 英文各 5 张，1920×1080）
+## 截图（中文 / 英文各 5 张，PNG 1920×1080）
 
-- 中文：`D:\lenspilot-release\tmp\store_shots\shots_zh_1920\`
-- 英文：`D:\lenspilot-release\tmp\store_shots\shots_en_1920\`
-- JPEG q93，约 180–230KB/张；英文版整套 UI（导航/目录/选片/编辑器/蒙版/导出）均为英文
+- 中文：`D:\lenspilot-release\tmp\store_shots\screenshots_zh\`
+- 英文：`D:\lenspilot-release\tmp\store_shots\screenshots_en\`
+- **PNG**，约 330–560KB/张；英文版整套 UI（导航/目录/选片/编辑器/蒙版/导出）均为英文
 
 | 文件 | 画面 |
 |---|---|
-| `01_catalog.jpg` | 目录管理：24 张网格 + 文件夹树 + 检查器（5 星 / EXIF / 关键词） |
-| `02_cull_heat.jpg` | AI 选片：24/24 评分完成、分数直方图、精选阈值、首卡热力图 |
-| `03_editor_compare.jpg` | 编辑器：AI 修图参数卡 + 前后同屏对比拉幕 |
-| `04_mask_sky.jpg` | 蒙版：天空蒙版 v2 红色范围 + 蒙版强度/调整面板 |
-| `05_export.jpg` | 批量导出：格式/质量/尺寸/色彩空间/水印/目标文件夹 |
+| `01_catalog.png` | 目录管理：24 张网格 + 文件夹树 + 检查器（5 星 / EXIF / 关键词） |
+| `02_cull_heat.png` | AI 选片：24/24 评分完成、分数直方图、精选阈值、首卡热力图 |
+| `03_editor_compare.png` | 编辑器：AI 修图参数卡 + 前后同屏对比拉幕 |
+| `04_mask_sky.png` | 蒙版：天空蒙版 v2 红色范围 + 蒙版强度/调整面板 |
+| `05_export.png` | 批量导出：格式/质量/尺寸/色彩空间/水印/目标文件夹 |
 
-> 截图使用真人 demo 素材（用户自己的作品），**未提交到公开仓库**；Partner Center 按商店语言分别上传中文/英文各 5 个文件。
-> 规格：1920×1080、JPEG、单张 <50MB，满足桌面应用 ≥1366×768 的要求。
+> 截图使用真人 demo 素材（用户自己的作品），**未提交到公开仓库**；Partner Center 按商店语言分别上传中文/英文各 5 个 PNG。
+> 规格：1920×1080、PNG、单张 <50MB，满足桌面应用 ≥1366×768 的要求。
 
 ## 常见审核风险预案
 
