@@ -21,6 +21,7 @@ out = (tpl
        .replace("{{IDENTITY_NAME}}", ident["identityName"])
        .replace("{{PUBLISHER}}", ident["publisher"])
        .replace("{{PUBLISHER_DISPLAY_NAME}}", ident["publisherDisplayName"])
+       .replace("{{DISPLAY_NAME}}", ident.get("displayName") or "LensPilot")
        .replace("{{VERSION}}", version))
 
 if "{{" in out:

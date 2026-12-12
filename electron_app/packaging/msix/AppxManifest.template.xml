@@ -5,6 +5,7 @@
     {{IDENTITY_NAME}}          Partner Center 分配的 Package Identity Name
     {{PUBLISHER}}              Partner Center 分配的 Publisher（形如 CN=XXXXXXXX-...）
     {{PUBLISHER_DISPLAY_NAME}} Partner Center 账号显示名
+    {{DISPLAY_NAME}}           应用显示名（必须与 Partner Center 保留的名称逐字一致）
     {{VERSION}}                X.Y.Z.0（Major.Minor.Build + 固定 .0 修订号）
   本地测试（自签证书）时 publisher 需与测试证书 Subject 完全一致。
 -->
@@ -19,7 +20,7 @@
             ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>LensPilot</DisplayName>
+    <DisplayName>{{DISPLAY_NAME}}</DisplayName>
     <PublisherDisplayName>{{PUBLISHER_DISPLAY_NAME}}</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -38,7 +39,7 @@
                  Executable="LensPilot.exe"
                  EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-          DisplayName="LensPilot"
+          DisplayName="{{DISPLAY_NAME}}"
           Description="AI photographer workflow: culling, retouching, delivery."
           BackgroundColor="#0f1216"
           Square150x150Logo="Assets\Square150x150Logo.png"
