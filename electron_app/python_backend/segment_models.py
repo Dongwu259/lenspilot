@@ -38,6 +38,8 @@ _session_err = None
 _download_backoff_until = 0.0   # 下载失败退避（含校验失败）
 _sal_cache = {}          # md5(32x32 bytes) -> 320x320 float32（LRU 3）
 _SAL_CACHE_MAX = 3
+_mask_cache = {}         # (content_key, w, h) -> 最终蒙版（LRU 3，>4MP 不缓存）
+_MASK_CACHE_MAX = 3
 _last_error = None
 
 
@@ -143,6 +145,32 @@ def _saliency_320(pil_img):
     return _sal_cache[key]
 
 
+def _refine_mask(mask, pil_img):
+    """guided filter：让蒙版边缘跟随图像边缘（发丝/衣领），大图限长边 1600。
+
+    opencv-contrib 的 ximgproc 不在时直接返回原蒙版（不报错）。
+    """
+    try:
+        import cv2
+        if not hasattr(cv2, "ximgproc"):
+            return mask
+        from PIL import Image
+        w, h = pil_img.size
+        scale = min(1.0, 1600.0 / max(w, h, 1))
+        if scale < 1.0:
+            sw, sh = max(1, int(w * scale)), max(1, int(h * scale))
+            guide = np.asarray(pil_img.convert("RGB").resize((sw, sh), Image.BILINEAR),
+                               np.uint8)
+            small = cv2.resize(mask, (sw, sh), interpolation=cv2.INTER_LINEAR)
+            refined = cv2.ximgproc.guidedFilter(guide, small.astype(np.float32), 8, 1e-3)
+            return cv2.resize(refined, (w, h), interpolation=cv2.INTER_LINEAR)
+        guide = np.asarray(pil_img.convert("RGB"), np.uint8)
+        return cv2.ximgproc.guidedFilter(guide, mask.astype(np.float32), 8, 1e-3)
+    except Exception as e:
+        send_log(f"segment: guided filter skipped ({e})", "info")
+        return mask
+
+
 def get_subject_mask(pil_img):
     """主体显著性蒙版 → (h, w) float32 0-1，或 None（模型不可用）。"""
     if pil_img is None:
@@ -153,9 +181,23 @@ def get_subject_mask(pil_img):
             return None
         from PIL import Image
         w, h = pil_img.size
+        key = (_content_key(pil_img), w, h)
+        cacheable = w * h <= 4_000_000
+        if cacheable:
+            with _lock:
+                hit = _mask_cache.get(key)
+                if hit is not None:
+                    _mask_cache[key] = _mask_cache.pop(key)  # LRU touch
+                    return hit
         m = Image.fromarray((np.clip(sal, 0, 1) * 255).astype(np.uint8))
-        return (np.asarray(m.resize((w, h), Image.BILINEAR),
-                           np.float32) / 255.0)
+        up = np.asarray(m.resize((w, h), Image.BILINEAR), np.float32) / 255.0
+        out = _refine_mask(up, pil_img)
+        if cacheable:
+            with _lock:
+                _mask_cache[key] = out
+                while len(_mask_cache) > _MASK_CACHE_MAX:
+                    _mask_cache.pop(next(iter(_mask_cache)))
+        return out
     except Exception as e:
         global _last_error
         _last_error = str(e)

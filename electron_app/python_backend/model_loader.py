@@ -1580,6 +1580,27 @@ def load_eye_model(eye_model_path=None):
 
 
 def detect_eyes(image_path):
+    """Detect faces and eye state.
+
+    优先 MediaPipe FaceMesh landmark + 几何 EAR（无数据集偏置，无脸时明说）；
+    landmark 模型不可用才退回旧的 Haar + eye head/梯度启发式。
+    返回里 `engine` 标明来源（landmarks / legacy），旧 schema 保持不变。
+    """
+    try:
+        import eye_detector
+        if eye_detector.available():
+            faces = eye_detector.detect_faces(image_path)
+            if faces is not None:
+                if not faces:
+                    return {'faces': [], 'message': '未检测到人脸',
+                            'count': 0, 'engine': 'landmarks'}
+                return {'faces': faces, 'count': len(faces), 'engine': 'landmarks'}
+    except Exception as e:
+        print(f"landmark eye detection failed: {e}")
+    return _detect_eyes_legacy(image_path)
+
+
+def _detect_eyes_legacy(image_path):
     """Detect faces + eyes via OpenCV Haar cascades, classify eye state.
 
     Multi-stage pipeline:

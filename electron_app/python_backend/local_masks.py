@@ -6,7 +6,7 @@
   brush      笔刷       params {stamps:[{x,y,r}], hardness}（r 相对短边）
   luminance  亮度范围   params {lo,hi,feather}（作用于当前全局调整后的亮度）
   color      颜色范围   params {rgb:[r,g,b], tolerance, soft}
-  sky        天空(启发式) 蓝青色相 + 饱和/明度门限 + 上部位置权重
+  sky        天空(启发式) 蓝青色相 + 中性亮部 + 顶部参考色 + 每列地平线
 
 edits 协议（photo_editor.DEFAULT_EDITS["masks"]）：
   [{"id": 1, "type": "linear", "invert": false, "amount": 1.0,
@@ -130,16 +130,69 @@ def _mask_color(h, w, p, rgb01):
 
 
 def _mask_sky(h, w, p, rgb01):
-    """启发式天空：蓝青色相(215°±软窗) × 饱和/明度门限 × 上部位置权重。"""
+    """启发式天空 v2：色相/中性亮部 + 顶部参考色 + 平滑度 + 每列地平线。
+
+    相比 v1（纯蓝青色相 + 上部权重）补了三种真实场景：
+      - 阴天/过曝天空：近中性、很亮（val>0.85）也算，不再只认蓝青；
+      - 蓝灰色建筑/帐蓬：用「顶部 4% 参考色」的色度距离挡掉（天空沿画面
+        延伸，建筑离参考色远），避免整块立面被当成天空；
+      - 硬边：逐列找天空连续性中断处得到地平线，再平滑 + 羽化，
+        不会跨过山脊/屋顶把下半张也涂上。
+    """
+    # 预览/导出都在长边 512 上算：天空蒙版本身平滑，放大回原尺寸足够，
+    # 换成全分辨率会让滑杆每帧多 200–300ms。
+    if max(h, w) > 512:
+        sw = max(1, int(round(w * 512.0 / max(h, w))))
+        sh = max(1, int(round(h * 512.0 / max(h, w))))
+        small = np.asarray(
+            Image.fromarray((np.clip(rgb01, 0, 1) * 255).astype(np.uint8))
+            .resize((sw, sh), Image.BILINEAR), np.float32) / 255.0
+        m = _mask_sky(sh, sw, p, small)
+        return np.asarray(
+            Image.fromarray((np.clip(m, 0, 1) * 255).astype(np.uint8))
+            .resize((w, h), Image.BILINEAR), np.float32) / 255.0
     hue, sat, val = _to_hsv(rgb01)
     hue_deg = hue * 360.0
-    d_blue = np.abs((hue_deg - 215.0 + 180.0) % 360.0 - 180.0)
-    m_hue = 1.0 - _soft(30.0, 55.0, d_blue)
-    m_sat = _soft(0.10, 0.22, sat)
-    m_val = _soft(0.30, 0.45, val)
-    ny = (np.arange(h, dtype=np.float32) + 0.5) / h
-    w_pos = np.clip((0.80 - ny[:, None]) / 0.55, 0.10, 1.0)
-    return (m_hue * m_sat * m_val * w_pos).astype(np.float32)
+    # 1) 蓝/青天空（晴天、黄昏、暮色）
+    d_blue = np.abs((hue_deg - 205.0 + 180.0) % 360.0 - 180.0)
+    m_blue = ((1.0 - _soft(35.0, 70.0, d_blue))
+              * _soft(0.10, 0.22, sat) * _soft(0.28, 0.40, val))
+    # 2) 阴天/过曝：近中性 + 很亮（室内白墙/天花板 val≈0.72 会被 0.85 挡掉）
+    m_neutral = (1.0 - _soft(0.05, 0.10, sat)) * _soft(0.80, 0.90, val)
+    sky_like = np.maximum(m_blue, m_neutral)
+    # 3) 顶部参考色：天空色度沿画面连续，蓝灰建筑/帐蓬离参考色远
+    top = rgb01[:max(3, int(h * 0.04))]
+    ref = np.median(top.reshape(-1, 3), axis=0)
+    ref = ref / max(1e-6, float(ref.sum()))
+    px = rgb01 / np.maximum(1e-6, rgb01.sum(axis=2, keepdims=True))
+    dref = np.sqrt(((px - ref[None, None, :]) ** 2).sum(-1))
+    sky_like *= (0.10 + 0.90 * (1.0 - _soft(0.03, 0.08, dref)))
+    # 4) 平滑度：建筑窗框/树叶有高频纹理，天空平坦
+    gy, gx = np.gradient(val)
+    grad = np.sqrt(gx * gx + gy * gy) * 255.0
+    sky_like *= (0.35 + 0.65 * (1.0 - _soft(3.0, 10.0, grad)))
+    if float(sky_like.mean()) < 0.02:
+        return np.zeros((h, w), np.float32)
+    # 5) 每列地平线：连续 3 行不像天空 = 天空到此为止
+    bad = ~(sky_like > 0.45)
+    if h >= 3:
+        run3 = bad[:-2] & bad[1:-1] & bad[2:]
+        has = run3.any(axis=0)
+        first = np.argmax(run3, axis=0).astype(np.float32)
+        horizon = np.where(has, first, float(h))
+    else:
+        horizon = np.full(w, float(h), np.float32)
+    k = max(5, w // 40)
+    if k % 2 == 0:
+        k += 1
+    pad = np.pad(horizon, (k // 2, k // 2), mode="edge")
+    hz = np.convolve(pad, np.ones(k, np.float32) / k, mode="valid")[:w]
+    yy = np.arange(h, dtype=np.float32)[:, None]
+    m = sky_like * (1.0 - _soft(-1.5, 1.5, yy - hz[None, :]))
+    blur = max(1, int(min(h, w) / 160))
+    m = np.asarray(Image.fromarray((np.clip(m, 0, 1) * 255).astype(np.uint8))
+                   .filter(ImageFilter.GaussianBlur(blur)), np.float32) / 255.0
+    return m.astype(np.float32)
 
 
 def _subject_heuristic(h, w, rgb01):
