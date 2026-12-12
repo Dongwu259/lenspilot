@@ -23,6 +23,13 @@ set "VERMSIX=!VERDOT!.0"
 echo === LensPilot MSIX build v!VERMSIX! (CPU) ===
 
 rem ── [1/6] CPU python backend (reuse if already built) ──────────────
+rem 防呆：build-all 最后一步是 GPU，会把 build-resources 覆盖成 GPU 后端（含 torch）。
+rem 商店包必须是 CPU 后端，否则包体积会从 ~500MB 涨到 ~2.8GB。
+if exist "build-resources\python_backend\service\_internal\torch" (
+    echo ERROR: build-resources 里是 GPU 后端（含 torch），不能打商店包。
+    echo        先运行 build-win-cpu.bat，再重新运行 build-win-store.bat。
+    exit /b 1
+)
 if exist "build-resources\python_backend\service\service.exe" (
     echo [1/6] python backend exists, skipping PyInstaller
 ) else (

@@ -7,8 +7,8 @@
     "本地测试时可用 scripts/make-msix-test-cert.ps1 生成自签证书，",
     "并把 publisher 改成与证书 Subject 一致的值。"
   ],
-  "identityName": "Dongwu259.LensPilot",
-  "publisher": "CN=Dongwu259 Store Test",
-  "publisherDisplayName": "Dongwu259",
-  "version": "0.9.1.0"
+  "identityName": "8DBD4893.Lenspilot",
+  "publisher": "CN=790EAA29-BECD-41CC-8403-19746060F17A",
+  "publisherDisplayName": "东吴摄影",
+  "version": "0.11.0.0"
 }
