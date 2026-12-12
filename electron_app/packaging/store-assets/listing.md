@@ -63,6 +63,29 @@ LensPilot 把摄影师从拷卡到交付的完整流程装进一个桌面应用�
 · 联机拍摄首次使用时需按软件内指引安装相机驱动（Windows 会弹出管理员确认）
 · 云端功能需登录免费账号，可完全跳过
 
+**产品功能（20 条，Partner Center「产品功能」字段）**：
+
+1. 目录库导入文件夹即自动索引，读取相机、镜头、ISO、快门、光圈、焦距与拍摄时间。
+2. RAW+JPEG 同自动堆叠成一组，RAW 为主图，改名、删除与星级都按组处理。
+3. 个人星级、色标、旗标、关键词、收藏夹与智能收藏可任意组合筛选。
+4. 星级、色标与关键词写回 XMP sidecar，与主流修图软件互通并保留已有修图参数。
+5. 拷卡完成自动收录目录，目标文件夹增量重扫，拔盘后照片标记离线且不丢记录。
+6. AI 选片按整批光线与风格校准评分，自动分出精华、可用与待淘汰。
+7. 评分热力图显示模型关注区域，评分依据看得见。
+8. 连拍去重、模糊检测与闭眼检测辅助剔除废片。
+9. 目录多选即可整批 AI 定调，逐张预测参数并保留各自裁剪与蒙版。
+10. AI 修图一键给出曝光、白平衡、对比度、饱和度、鲜艳度、清晰度、纹理与去雾参数。
+11. 前后同屏对比拉幕，原片与成片一眼看清。
+12. 预设卡片墙悬停即时预览，整组照片可一次套用同一风格。
+13. 参考型预设定调：从一张成片学习调色，再匹配到整组照片。
+14. 支持 XMP 预设导入导出，预设可跨软件复用。
+15. RAW 原生解码，白平衡、曝光与高光恢复在 RAW 线性域生效，可导出 16-bit TIFF。
+16. 局部调整支持线性、径向、笔刷、亮度、颜色、天空、主体与背景蒙版，并可加选/减选笔刷精修。
+17. 镜头校正包含畸变、倍率色差与暗角补偿，畸变修正自动构图不黑角。
+18. 污点修复、仿制图章与红眼校正，人像清理不用换软件。
+19. 批量导出支持 JPEG/TIFF/PNG、尺寸、色彩空间、文字或图片水印，可中断续跑。
+20. 联机拍摄、云端相册交付与客户在线选片；AI 全部本地运行，代码 GPL-3.0 开源。
+
 **更新说明（v0.11.0 首发版本）**：
 首个 Microsoft Store 版本：目录管理（RAW+JPEG 堆叠）、AI 选片、AI 修图（含整批 AI 定调）、专业编辑器、数字员工、客户交付全功能开放。开源版移除了所有功能限制，云端存储为可选订阅。
 
@@ -132,6 +155,29 @@ LensPilot puts the whole photographer workflow — import, catalog, AI culling, 
 · Tethered shooting needs a camera driver install on first use (Windows UAC prompt)
 · Cloud features need a free account and can be skipped entirely
 
+**Product features (20)**
+
+1. Import a folder into the catalog and get camera, lens, ISO, shutter, aperture, focal length and capture time indexed automatically.
+2. RAW+JPEG pairs stack automatically with the RAW as master; rename, delete and rate the pair as one.
+3. Combine personal star ratings, color labels, flags, keywords, collections and smart collections in any filter.
+4. Ratings, labels and keywords sync to XMP sidecars, interoperable with mainstream editors while preserving existing develop settings.
+5. Card copies are imported automatically; rescans are incremental and offline photos keep their records.
+6. AI culling calibrates scores across the whole shoot and tiers photos into picks, maybes and rejects.
+7. A score heatmap shows where the model looked, so every score has a visible reason.
+8. Burst dedup, blur detection and closed-eye detection help remove unusable frames.
+9. Select several photos in the catalog and run batch AI tone, predicting parameters per photo while keeping each crop and mask.
+10. One click of AI Edit returns exposure, white balance, contrast, saturation, vibrance, clarity, texture and dehaze parameters.
+11. A before/after split view shows the original and the result side by side.
+12. The preset card wall previews on hover and applies one look to a whole shoot.
+13. Reference presets learn a look from one finished image and match it to the rest of the shoot.
+14. Import and export XMP presets so looks can move between applications.
+15. Native RAW decoding applies white balance, exposure and highlight recovery in the RAW linear domain, with 16-bit TIFF export.
+16. Local adjustments include linear, radial, brush, luminance, color, sky, subject and background masks, with add/subtract brush refinement.
+17. Lens correction covers distortion, lateral chromatic aberration and vignetting; positive distortion auto-scales without black corners.
+18. Spot healing, clone stamp and red-eye correction keep portrait cleanup inside the app.
+19. Batch export supports JPEG/TIFF/PNG, size, color space and text or image watermarks, and can be interrupted and resumed.
+20. Tethered shooting, cloud album delivery and client online proofing; all AI runs locally and the code is GPL-3.0 open source.
+
 **What's new (v0.11.0)**:
 First Microsoft Store release: catalog management with RAW+JPEG stacks, AI culling, AI retouching (including batch AI tone), pro editor, digital employee and client delivery, all unlocked. The open-source edition has no feature gates; cloud storage is an optional subscription.
 
@@ -140,6 +186,33 @@ First Microsoft Store release: catalog management with RAW+JPEG stacks, AI culli
 **Category**: Photo & video
 
 ---
+
+---
+
+## 其他许可条款 / Additional license terms
+
+**zh-CN（Partner Center「其他许可条款」字段）**：
+
+本应用代码以 GNU GPL-3.0-or-later 授权，源码：https://github.com/Dongwu259/lenspilot 。
+AI 模型权重以 CC BY-NC 4.0 授权：非商业用途免费，商业用途需另行授权（联系方式见仓库 LICENSE-WEIGHTS.txt）。
+云端服务（账号、相册存储与交付）适用服务条款 https://studio.dwphoto.top/tos 与隐私政策 https://studio.dwphoto.top/privacy 。
+随附的第三方开源组件分别适用其各自许可证，详见安装目录与源码仓库。
+
+**en-US（Additional license terms）**：
+
+The application code is licensed under GNU GPL-3.0-or-later; source: https://github.com/Dongwu259/lenspilot .
+AI model weights are licensed under CC BY-NC 4.0: free for non-commercial use; commercial use requires a separate license (contact details in LICENSE-WEIGHTS.txt in the repository).
+Cloud services (accounts, album storage and delivery) are governed by the Terms of Service at https://studio.dwphoto.top/tos and the Privacy Policy at https://studio.dwphoto.top/privacy .
+Bundled third-party open-source components remain under their respective licenses; see the installation directory and the source repository.
+
+---
+
+## Microsoft Store 徽标 / Badge
+
+- **官方徽标生成器**（用你的 Product ID）：https://apps.microsoft.com/badge?pid=9P3Q56PMRHBB
+- **商店详情页**（上架后生效）：https://apps.microsoft.com/detail/9P3Q56PMRHBB
+- 只使用生成器下载的官方 PNG/PDF 素材；不要自行绘制、改色、拉伸或旋转；屏幕显示高度 ≥32px，留白优先 ¼ 徽标高度；「Microsoft Store」保持英文不翻译。
+- 生成器可输出静态 `<a><img></a>` 或 `<ms-store-badge>` Web Component（自动适配浅色/深色）。
 
 ## Partner Center 操作清单（v0.11.0 首次发布）
 
@@ -200,9 +273,11 @@ First Microsoft Store release: catalog management with RAW+JPEG stacks, AI culli
 
 已确认：全部市场；商店一览只加中英文；显示名 `Lenspilot灵摄`；截图由我生成 5 张 1920×1080。
 
-## 截图（已生成 5 张，1920×1080）
+## 截图（中文 / 英文各 5 张，1920×1080）
 
-路径：`D:\lenspilot-release\tmp\store_shots\shots_1920\`（JPEG q93，约 180–230KB/张）
+- 中文：`D:\lenspilot-release\tmp\store_shots\shots_zh_1920\`
+- 英文：`D:\lenspilot-release\tmp\store_shots\shots_en_1920\`
+- JPEG q93，约 180–230KB/张；英文版整套 UI（导航/目录/选片/编辑器/蒙版/导出）均为英文
 
 | 文件 | 画面 |
 |---|---|
@@ -212,7 +287,7 @@ First Microsoft Store release: catalog management with RAW+JPEG stacks, AI culli
 | `04_mask_sky.jpg` | 蒙版：天空蒙版 v2 红色范围 + 蒙版强度/调整面板 |
 | `05_export.jpg` | 批量导出：格式/质量/尺寸/色彩空间/水印/目标文件夹 |
 
-> 截图使用真人 demo 素材（用户自己的作品），**未提交到公开仓库**；Partner Center 上传这 5 个文件即可。
+> 截图使用真人 demo 素材（用户自己的作品），**未提交到公开仓库**；Partner Center 按商店语言分别上传中文/英文各 5 个文件。
 > 规格：1920×1080、JPEG、单张 <50MB，满足桌面应用 ≥1366×768 的要求。
 
 ## 常见审核风险预案
