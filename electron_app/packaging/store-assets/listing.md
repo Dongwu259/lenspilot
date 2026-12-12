@@ -273,6 +273,20 @@ Bundled third-party open-source components remain under their respective license
 
 已确认：全部市场；商店一览只加中英文；显示名 `Lenspilot灵摄`；截图由我生成 5 张 1920×1080。
 
+## 商店图片（Partner Center 字段对应）
+
+生成脚本：`python packaging/store-assets/gen-store-art.py` → 输出到 `packaging\store-assets\store-art\`
+
+| Partner Center 字段 | 文件 | 规格 |
+|---|---|---|
+| 商店徽标（1:1） | `logo-300.png` / `logo-150.png` / `logo-71.png` | 300×300 / 150×150 / 71×71 PNG |
+| 招贴画（9:16） | `poster-720x1080-zh.png` / `-en.png` | 720×1080 PNG |
+| 酷图（1:1 Box art） | `boxart-1080x1080-zh.png` / `-en.png` | 1080×1080 PNG |
+
+- 中文版标题：`Lenspilot灵摄`（与保留名逐字一致）；英文版：`Lenspilot`
+- 深色底 + 蓝紫渐变品牌线；中文用微软雅黑粗体，英文用 Segoe UI Bold
+- 均为 RGB PNG，无透明通道，符合商店图片要求
+
 ## 截图（中文 / 英文各 5 张，PNG 1920×1080）
 
 - 中文：`D:\lenspilot-release\tmp\store_shots\screenshots_zh\`
