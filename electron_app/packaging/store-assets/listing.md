@@ -158,7 +158,7 @@ First Microsoft Store release: catalog management with RAW+JPEG stacks, AI culli
 | Partner Center 页面 | 填什么 |
 |---|---|
 | 应用名称（保留） | `LensPilot`；被占用时备选 `LensPilot Photo` / `LensPilot Studio` |
-| 显示名称 | 用户定：`Lenspilot灵摄`（如需英文本地化可另设 `LensPilot - AI Photo Workflow`） |
+| 显示名称 | 保留名：`Lenspilot灵摄`（**包清单 `Properties/DisplayName` 与 `VisualElements DisplayName` 必须逐字一致**，否则上传报「使用了你未保留的显示名称」） |
 | 定价 | 免费；无试用；**无应用内购买**（云端订阅在网页端购买，商店包内不售卖、不引导站内购买） |
 | **包含购买（非 Microsoft 商务）** | 是 —— 与上面的云端订阅口径一致（桌面版允许外部购买） |
 | 市场 | 全部市场；商店一览语言只加 **中文 + 英文**（应用 UI 另含日语，不影响） |
