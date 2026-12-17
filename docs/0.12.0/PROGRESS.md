@@ -5,9 +5,9 @@
 
 ## 当前状态（2026-12-17）
 
-- 阶段：**Phase 4 收尾中：回归测试/版本号/CHANGELOG 已完成，正在打包发布**
+- 阶段：**Phase 4 完成：0.12.0 全部功能 + 测试 + CPU/Store/GPU 构建 + GitHub Release + 官网更新均已完成**
 - 已落地：Phase 0 原有功能修复（P0-1 ~ P0-7）+ Phase 1（共享对齐 / RAW 线性解码 / 10-bit HDR 合成 / 透视校准 / 合成工作区 / 编辑器透视面板）+ Phase 2（RAW/照片堆栈 平均/中值/最大/最小、16-bit TIFF、分块内存）+ Phase 3（四色轮 OKLab 引擎、混色器 UI 升级、旧 color_grading 兼容）
-- 未提交到 git（工作区改动，待全部 0.12 完成后统一提交/发布；也可阶段性 commit 前先跑全量测试）
+- 已提交 git：`1b06ef8 release(0.12.0): 合成工作区 HDR/RAW堆栈、四色轮混色器、透视校准与批量工作流修复`（已 push 到 origin/main）
 - 基线：`D:\lenspilot` 分支 `main`，`47e23e0`
 
 ## Phase 0 清单（已完成）
@@ -58,13 +58,13 @@
 | P3-4 混色器升级 | 完成 | HSL 段升级为“混色器”：8 色块（`pe-mixer-block` 26×22）+ 色相/饱和/明度渐变滑杆 + 单色重置按钮 `pe-hsl-reset-color`；继续使用原 `hsl` 8 色域数据与引擎 `apply_hsl`（完全兼容） |
 | P3-5 测试 / 走查 | 完成 | 新增 `smoke_test/test_phase3_color_wheels.py` 36 项全通过（identity/normalize、0/90/180/270° 方向性、正负饱和度、三区局部性、offset 全局、灰阶亮度单调、四轮叠加/RGBA/info/极端参数/不修改输入、渲染管线一致、旧 color_grading 兼容、sidecar、批量字段、预设合并、性能）；`test_p3_preset_scale.mjs` 扩展 color_wheels 缩放通过；i18n 448 keys×3；真机 CDP 走查全部通过（四色轮渲染/拖拽=315° 0.8、明度/复位、旧 color_grading 初始化与首次色轮编辑迁移、旧滑杆展开、混色器滑杆与单色重置、sidecar 持久化；无 console 错误）；截图 `D:\lenspilot-release\tmp\phase1_ui\shots\12_editor_color_wheels.png`、`13_editor_color_wheels_legacy.png` |
 
-## Phase 4 清单（进行中，2026-12-17）
+## Phase 4 清单（已完成，2026-12-17）
 
 | 项 | 状态 | 改动 / 验证 |
 |---|---|---|
-| P4-1 过时测试修复 + 全量回归 | 完成 | 更新 `test_p0_upgrade.py`（不再硬编码 10 条命令；校验必需命令、0.12 新命令登记、schema/agent_tool 子集）；安全 Python 测试 36 项全部通过（含新三阶段测试、目录/RAW/预览缓存/蒙版/镜头/预设/导出/校准/DNG/基线合并等）；曲线前后端一致性 `node test_curve_parity.mjs | python test_p0_curve_parity.py` 通过（最大偏差 1/255）；JS 测试 `test_batch_fields_js.mjs`(18)、`test_workbench_persist.mjs`(12)、`test_p3_preset_scale.mjs`、`test_python_service.js`(8)、Electron `test_renderer.js`(26) 通过；`test_command_consistency.py` 0 failure（71 命令）；`_check_i18n_keys.js` 448 keys×3 齐；所有 JS `node --check` 通过；`test_update_download.js`/`test_renderer.js` 需用 electron.exe 运行（非 node），renderer 已用 electron 运行通过 |
+| P4-1 过时测试修复 + 全量回归 | 完成 | 更新 `test_p0_upgrade.py`（不再硬编码 10 条命令；校验必需命令、0.12 新命令登记、schema/agent_tool 子集）；安全 Python 测试 36 项全部通过（含新三阶段测试、目录/RAW/预览缓存/蒙版/镜头/预设/导出/校准/DNG/基线合并等）；曲线前后端一致性 `node test_curve_parity.mjs | python test_p0_curve_parity.py` 通过（最大偏差 1/255）；JS 测试 `test_batch_fields_js.mjs`(18)、`test_workbench_persist.mjs`(12)、`test_p3_preset_scale.mjs`、`test_python_service.js`(8)、Electron `test_renderer.js`(26)、`test_update_download.js`(29) 通过；`test_command_consistency.py` 0 failure（71 命令）；`_check_i18n_keys.js` 448 keys×3 齐；所有 JS `node --check` 通过；`test_update_download.js`/`test_renderer.js` 需用 electron.exe 运行（非 node），renderer 已用 electron 运行通过 |
 | P4-2 版本号 / 更新说明 | 完成 | `electron_app/package.json` 0.12.0；`installer-win-cpu.iss`/`installer-win-gpu.iss` AppVersion/SetupName 0.12.0；`build-win-cpu.bat`/`build-win-gpu.bat` 版本与输出名 0.12.0；`packaging/msix/appx-identity.json` 0.12.0.0；三个 build 脚本添加 0.12 新模块 hidden imports（hdr_merge/image_align/stack_merge/perspective_fix/task_cancel/photo_s.color_wheels）；`packaging/store-assets/listing.md` 更新 v0.12.0 更新说明（中/英）；`docs/0.12.0/CHANGELOG.md` 定为正式版；生成 `D:/lenspilot-release/release-notes-v0.12.0.md`；`publish.py`（v0.12.0/资产名/标题）、`update_site.py`（0.12.0/0.11.0 + 0.12 changelog 条目）、`build-all.bat` 已更新 |
-| P4-3 打包 | 进行中 | 后台运行 `build-all.bat`（CPU → Store MSIX → GPU）；完成后跑 `verify_phase012_bundle.py` 验证打包后端新命令、提交 GitHub release / 官网更新 / git commit（按发布流程） |
+| P4-3 打包与发布 | 完成 | `build-all.bat` 全流程成功（CPU 18:55 / MSIX 18:56 / GPU 19:16）：`LensPilot-Win-CPU-Setup-0.12.0.exe` 345,608,862 B sha256 `a9d05cc1…7bf268`；`LensPilot-Win-GPU-Setup-0.12.0.exe` 1,738,354,530 B sha256 `0564084f…dc6b66e`；`LensPilot_0.12.0.0_x64.msix` 499,902,761 B sha256 `955b54b8…c1c66a8b`（清单版本 0.12.0.0，待 Partner Center 上传）；打包后端 `verify_phase012_bundle.py` 对 CPU（build-resources）与 GPU（win-unpacked）各 18 项全通过（71 命令、HDR/堆栈/透视/色轮产物）；app.asar 含 compose.js/batch-fields.js 且 package.json=0.12.0；源码 commit `1b06ef8` 已 push origin/main；GitHub Release v0.12.0 已发布（CPU+GPU 资产上传并校验 sha256）；官网 `studio-server/public`（version.json/landing/docs/pricing/changelog）已更新并 commit `b06bcdf`、deploy-client 部署 182/182 文件成功，生产 `https://studio.dwphoto.top/version.json` 已返回 0.12.0；GitHub Release 地址 `https://github.com/Dongwu259/lenspilot/releases/tag/v0.12.0`（CPU/GPU 公共下载均 HTTP 200）；MSIX 需在 Partner Center 手动上传（商店分发） |
 
 ## 已发现的关键代码事实（继续维护）
 
@@ -90,11 +90,11 @@
 - 撤销：全局 `App._undoStack`（20 条）+ `App.undoTo(i)`；编辑器每照片 `_undoStacks/_redoStacks` + 历史工具。
 - 测试位置：`D:\lenspilot\smoke_test\`；`_check_i18n_keys.js` 需要在 `D:\lenspilot\electron_app` 目录运行（脚本用相对路径 `src/js`）。
 
-## 下一步（Phase 4 收尾 + 0.12.0 发布）
+## 下一步（0.12.0 已发布，后续可选）
 
-1. 更新 `smoke_test/test_p0_upgrade.py` 过时断言；跑全量 smoke_test 回归与命令一致性/i18n/JS 语法；清理不再需要的占位文案（全景标签可保留说明）。
-2. 版本号 0.12.0（`electron_app/package.json` 及相关版本常量/安装脚本/商店清单）；`CHANGELOG.md` 正式化；准备 `release-notes-v0.12.0.md`。
-3. 打包（CPU/GPU/Store MSIX 按现有脚本）并验证；商店提交/官网更新按用户后续指示执行（用户已拍板：本地测试通过后直接发大版本 0.12.0）。
+1. 在 Partner Center 上传 `D:\lenspilot\package\LensPilot_0.12.0.0_x64.msix`（更新商店版本；需用户手动操作/网络可用时）。
+2. 发布前未亲测的真机项可选补测：全局拖拽导入、撤销记录面板、批量导出筛选（基础功能已有单测/CDP 覆盖）。
+3. 后续版本可整合全景工作流到合成页；其余 0.12 验收项已完成。
 
 ## 已知待办 / 注意
 
