@@ -1,4 +1,4 @@
-# Microsoft Store 上架材料 — LensPilot v0.11.0
+# Microsoft Store 上架材料 — LensPilot v0.12.0
 
 > Partner Center 提交流程见文末「操作清单」。素材：`store-logo-300x300.png`、
 > `hero-1920x1080-zh/en.png`、`../msix/Assets/`（包内磁贴图标）。截图见「截图清单」。
@@ -86,8 +86,11 @@ LensPilot 把摄影师从拷卡到交付的完整流程装进一个桌面应用�
 19. 批量导出支持 JPEG/TIFF/PNG、尺寸、色彩空间、文字或图片水印，可中断续跑。
 20. 联机拍摄、云端相册交付与客户在线选片；AI 全部本地运行，代码 GPL-3.0 开源。
 
-**更新说明（v0.11.0 首发版本）**：
-首个 Microsoft Store 版本：目录管理（RAW+JPEG 堆叠）、AI 选片、AI 修图（含整批 AI 定调）、专业编辑器、数字员工、客户交付全功能开放。开源版移除了所有功能限制，云端存储为可选订阅。
+**更新说明（v0.12.0）**：
+- 新增「合成」工作区：包围曝光 HDR 合成（10-bit 精度，自动对齐、去鬼影、自动分组、批量/进度/取消）；RAW/照片堆栈（平均/中值/最大值/最小值，RAW 16-bit 线性输入，16-bit TIFF + JPEG 预览）。
+- 新增透视校准：自动垂直（建筑竖直轮廓 + roll 联合校正）、垂直/水平透视、透视缩放、自动裁边与构图网格。
+- 调色面板新增类达芬奇 2×2 四色轮（阴影/中间调/高光/全局 Offset，OKLab 感知色彩空间）与升级版混色器；保留旧三向滑杆与旧预设兼容。
+- 批量修图修复字段泄漏（默认只复制调色，字段可选）、当前批次持久化、修图信息复制粘贴与可见撤销记录；新增临时导出与导出标记、批量导出星级筛选、快捷导入（多选/拖拽/后台元数据）、修图箱分页/缩略图并发。
 
 **关键词（7 个，每个 ≤30 字符）**：
 摄影修图 / AI选片 / RAW编辑 / 照片调色 / 摄影师工具 / 批量修图 / XMP预设
@@ -178,8 +181,11 @@ LensPilot puts the whole photographer workflow — import, catalog, AI culling, 
 19. Batch export supports JPEG/TIFF/PNG, size, color space and text or image watermarks, and can be interrupted and resumed.
 20. Tethered shooting, cloud album delivery and client online proofing; all AI runs locally and the code is GPL-3.0 open source.
 
-**What's new (v0.11.0)**:
-First Microsoft Store release: catalog management with RAW+JPEG stacks, AI culling, AI retouching (including batch AI tone), pro editor, digital employee and client delivery, all unlocked. The open-source edition has no feature gates; cloud storage is an optional subscription.
+**What's new (v0.12.0)**:
+- New Compose workspace: exposure-bracket HDR merge (10-bit precision, auto alignment, deghost, auto grouping, batch with progress/cancel) and RAW/photo stacking (average/median/maximum/minimum, native 16-bit linear RAW, 16-bit TIFF + JPEG preview).
+- New Perspective calibration: auto vertical (building verticals + roll), vertical/horizontal perspective, scale, auto crop and composition grid.
+- Color panel gains a DaVinci-style 2×2 color wheel mixer (shadows/midtones/highlights/global offset in OKLab) and an upgraded color mixer, while keeping legacy 3-way sliders and old presets compatible.
+- Batch editing fixes (tone-only default with selectable field groups), persistent current batch, copy/paste edits and visible undo history; temporary export and export marks with star filters; faster drag/multi-folder import with background metadata; paginated retouch grid with concurrent thumbnails.
 
 **Keywords**: photography / AI culling / RAW editor / photo grading / retouching / batch edit / XMP presets
 
@@ -214,7 +220,7 @@ Bundled third-party open-source components remain under their respective license
 - 只使用生成器下载的官方 PNG/PDF 素材；不要自行绘制、改色、拉伸或旋转；屏幕显示高度 ≥32px，留白优先 ¼ 徽标高度；「Microsoft Store」保持英文不翻译。
 - 生成器可输出静态 `<a><img></a>` 或 `<ms-store-badge>` Web Component（自动适配浅色/深色）。
 
-## Partner Center 操作清单（v0.11.0 首次发布）
+## Partner Center 操作清单（v0.12.0 更新）
 
 ### 先要拿到的 3 个值（Partner Center → 应用和服务 → 你的应用 → 应用标识）
 
@@ -224,7 +230,7 @@ Bundled third-party open-source components remain under their respective license
 | Package/Identity/Publisher | `CN=8A4F3C2E-...` | 填 `publisher`（必须逐字符一致） |
 | Publisher display name | `Dongwu259` | 填 `publisherDisplayName` |
 
-拿到后：改 `electron_app/packaging/msix/appx-identity.json` → `cd electron_app && build-win-store.bat` → 产物 `package\LensPilot_0.11.0.0_x64.msix`（未签名，商店上传用；**不要**对商店包自签名）。
+拿到后：改 `electron_app/packaging/msix/appx-identity.json` → `cd electron_app && build-win-store.bat` → 产物 `package\LensPilot_0.12.0.0_x64.msix`（未签名，商店上传用；**不要**对商店包自签名）。
 
 ### 表单字段速查
 
@@ -252,7 +258,7 @@ Bundled third-party open-source components remain under their respective license
 
 1. **注册开发者账号**：https://developer.microsoft.com/microsoft-store → 个人账号一次性 $19；实名完成后才能提交。
 2. **保留应用名称**：新建应用 → 保留 `LensPilot` → 复制上面 3 个标识值。
-3. **重新打包**：填 identity → `build-win-store.bat` → 得到未签名 `0.11.0.0` MSIX。
+3. **重新打包**：填 identity → `build-win-store.bat` → 得到未签名 `0.12.0.0` MSIX。
 4. **提交 → 软件包**：上传 MSIX；设备家族选 Windows.Desktop；架构 x64。
 5. **商店一览**：按上文 zh-CN / en-US 填写；上传 store-logo-300x300.png、hero-1920x1080、截图（≥1 张，建议 4–8 张）。
 6. **属性**：类别=照片和视频；声明应用含 GPL-3.0 开源代码并给源码链接；可访问性按默认。

@@ -61,6 +61,8 @@ const App = {
     if (typeof Activity !== 'undefined') Activity.init();
     if (typeof BatchExport !== 'undefined') BatchExport.init();
     this._initWorkbench();
+    this._initImportUI();
+    this._initUndoUI();
     if (typeof CommandPalette !== 'undefined') CommandPalette.init();
     this.setupBackendEvents();
     if (typeof Agent !== 'undefined') Agent.init();
@@ -563,13 +565,11 @@ const App = {
         { id: 'copy-card',    i18nKey: 'dashCopy',    icon: 'ph-floppy-disk' },
       ],
     },
-    'culling': {
+    'deliver': {
       pages: [
-        { id: 'photo-select', i18nKey: 'dashAIScore', icon: 'ph-brain' },
-        { id: 'file-browser', i18nKey: 'navCloudFiles', icon: 'ph-cloud' },
-        { id: 'photo-edit',   i18nKey: 'navPhotoEdit', icon: 'ph-sliders-horizontal' },
-        { id: 'editor-workspace', i18nKey: 'navEditorWorkspace', icon: 'ph-layout' },
         { id: 'batch-export', i18nKey: 'navBatchExport', icon: 'ph-export' },
+        { id: 'cloud', i18nKey: 'dashCloud', icon: 'ph-cloud' },
+        { id: 'file-browser', i18nKey: 'navCloudFiles', icon: 'ph-folder-open' },
       ],
     },
     'ai-smart': {
@@ -615,6 +615,148 @@ const App = {
     };
     Workbench.onChange(render);
     render();
+  },
+
+  // ── 快捷导入（0.12.0）：导航导入按钮 / 最近目录 / 全局拖拽 ──
+  _recentFolders() {
+    try {
+      const p = this.loadPrefs();
+      return Array.isArray(p.recentFolders) ? p.recentFolders.slice(0, 8) : [];
+    } catch (_) { return []; }
+  },
+
+  addRecentFolders(folders) {
+    const cur = this._recentFolders();
+    const seen = new Set(cur.map(x => String(x).toLowerCase()));
+    (Array.isArray(folders) ? folders : [folders]).forEach(f => {
+      if (typeof f !== 'string' || !f.trim()) return;
+      const k = f.toLowerCase();
+      if (seen.has(k)) {
+        const i = cur.findIndex(x => String(x).toLowerCase() === k);
+        if (i > 0) cur.splice(i, 1);
+        return;
+      }
+      seen.add(k);
+      cur.unshift(f);
+    });
+    // 去重后最多 8 个
+    const out = [];
+    const u = new Set();
+    cur.forEach(f => {
+      const k = String(f).toLowerCase();
+      if (u.has(k)) return;
+      u.add(k); out.push(f);
+    });
+    try { this.savePrefs({ recentFolders: out.slice(0, 8) }); } catch (_) {}
+  },
+
+  async importFolders(folders) {
+    const list = (Array.isArray(folders) ? folders : [folders])
+      .filter(x => typeof x === 'string' && x.trim());
+    if (!list.length) return;
+    this.addRecentFolders(list);
+    this.setPage('catalog');
+    if (typeof Catalog !== 'undefined' && Catalog.quickImportFolders) {
+      Catalog.quickImportFolders(list);
+    }
+  },
+
+  async _importDroppedPaths(paths) {
+    let info = [];
+    try {
+      if (window.api.inspectPaths) info = await window.api.inspectPaths(paths);
+    } catch (_) { info = []; }
+    if (!info.length) {
+      info = paths.map(p => ({ path: p, isDir: false, dir: p.replace(/[\\/][^\\/]+$/, '') }));
+    }
+    const folders = [];
+    const seen = new Set();
+    info.forEach(x => {
+      const folder = x.isDir ? x.path : x.dir;
+      if (!folder) return;
+      const k = String(folder).toLowerCase();
+      if (seen.has(k)) return;
+      seen.add(k);
+      folders.push(folder);
+    });
+    if (folders.length) await this.importFolders(folders);
+  },
+
+  _initImportUI() {
+    const btn = document.getElementById('btn-global-import');
+    const more = document.getElementById('btn-global-import-more');
+    const menu = document.getElementById('import-menu');
+    const overlay = document.getElementById('global-drop-overlay');
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[c]));
+    const pick = async () => {
+      try {
+        let dirs = [];
+        if (window.api.selectFolders) dirs = await window.api.selectFolders();
+        else {
+          const d = await window.api.selectFolder();
+          dirs = d ? [d] : [];
+        }
+        if (dirs && dirs.length) await this.importFolders(dirs);
+      } catch (_) { /* canceled */ }
+    };
+    if (btn) btn.addEventListener('click', pick);
+    if (more && menu) {
+      more.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!menu.classList.contains('hidden')) { menu.classList.add('hidden'); return; }
+        const recents = this._recentFolders();
+        menu.innerHTML =
+          `<div class="import-menu-item" data-import-pick="1"><i class="ph ph-folder-plus"></i> ${esc(t('navImportPick'))}</div>` +
+          recents.map(p => `<div class="import-menu-item" data-import-path="${esc(p)}" title="${esc(p)}">
+            <i class="ph ph-folder-simple"></i><span style="overflow:hidden;text-overflow:ellipsis">${esc(p)}</span></div>`).join('');
+        const rect = (more || btn).getBoundingClientRect();
+        menu.style.left = Math.max(8, Math.min(window.innerWidth - 440, rect.left)) + 'px';
+        menu.style.top = (rect.bottom + 6) + 'px';
+        menu.classList.remove('hidden');
+        menu.querySelectorAll('[data-import-pick]').forEach(el => el.addEventListener('click', () => {
+          menu.classList.add('hidden'); pick();
+        }));
+        menu.querySelectorAll('[data-import-path]').forEach(el => el.addEventListener('click', () => {
+          menu.classList.add('hidden'); this.importFolders([el.dataset.importPath]);
+        }));
+        const close = (ev) => {
+          if (menu.contains(ev.target) || ev.target === more || ev.target === btn) return;
+          menu.classList.add('hidden');
+          document.removeEventListener('click', close);
+        };
+        setTimeout(() => document.addEventListener('click', close), 0);
+      });
+    }
+    // 全局拖拽文件夹/照片 → 导入素材库（不自动进修图）
+    let depth = 0;
+    const hasFiles = (e) => !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'));
+    window.addEventListener('dragenter', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth += 1;
+      if (overlay) overlay.classList.remove('hidden');
+    });
+    window.addEventListener('dragover', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    });
+    window.addEventListener('dragleave', (e) => {
+      if (!hasFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (!depth && overlay) overlay.classList.add('hidden');
+    });
+    window.addEventListener('drop', async (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      if (overlay) overlay.classList.add('hidden');
+      const files = Array.from(e.dataTransfer.files || []);
+      const paths = files.map(f => (window.api.getPathForFile ? window.api.getPathForFile(f) : (f.path || ''))).filter(Boolean);
+      if (paths.length) await this._importDroppedPaths(paths);
+    });
   },
 
   _toggleSubNav(group) {
@@ -701,6 +843,7 @@ const App = {
     if (page === 'settings') { this.refreshUser(); this.refreshSettings(); if (typeof Keymap !== 'undefined') Keymap._buildSettings(); if (this.AutoTone) this.AutoTone.refresh(); if (this.Memory) this.Memory.refresh(); if (this.Segment) this.Segment.refresh(); }
     if (page === 'agent' && typeof Agent !== 'undefined') Agent.onPageEnter();
     if (page === 'photo-edit' && typeof PhotoEditPage !== 'undefined') PhotoEditPage.onPageEnter();
+    if (page === 'compose' && typeof ComposePage !== 'undefined') ComposePage.onPageEnter();
     if (page === 'batch-export' && typeof BatchExport !== 'undefined') BatchExport.onPageEnter();
     if (page === 'editor-workspace') {
       const opened = typeof PhotoEdit !== 'undefined' && PhotoEdit.openWorkspace();
@@ -805,18 +948,87 @@ const App = {
   _undoStack: [],
   _undoMax: 20,
   _undoToast: null,
+  _undoing: false,
+
+  _escUndo(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[c]));
+  },
+
+  _initUndoUI() {
+    const chip = document.getElementById('undo-chip');
+    const panel = document.getElementById('undo-panel');
+    if (chip && panel) {
+      chip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (panel.classList.contains('hidden')) {
+          if (typeof Activity !== 'undefined') Activity.close();
+          panel.classList.remove('hidden');
+          this._renderUndoUI();
+        } else {
+          panel.classList.add('hidden');
+        }
+      });
+    }
+    document.getElementById('undo-close')?.addEventListener('click', () => panel?.classList.add('hidden'));
+    document.getElementById('undo-clear')?.addEventListener('click', () => {
+      this._undoStack = [];
+      this._renderUndoUI();
+    });
+    document.getElementById('undo-list')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-undo-index]');
+      if (!btn) return;
+      this.undoTo(parseInt(btn.dataset.undoIndex, 10) || 0);
+    });
+    document.addEventListener('click', (e) => {
+      if (!panel || panel.classList.contains('hidden')) return;
+      if (panel.contains(e.target) || e.target.closest('#undo-chip')) return;
+      panel.classList.add('hidden');
+    });
+    this._renderUndoUI();
+  },
+
+  _renderUndoUI() {
+    const n = this._undoStack.length;
+    const chip = document.getElementById('undo-chip');
+    const count = document.getElementById('undo-count');
+    const pc = document.getElementById('undo-panel-count');
+    const list = document.getElementById('undo-list');
+    if (chip) chip.classList.toggle('hidden', n === 0);
+    if (count) count.textContent = String(n);
+    if (pc) pc.textContent = String(n);
+    if (!list) return;
+    if (!n) {
+      list.innerHTML = `<div class="act-empty">${this._escUndo(t('undoHistoryEmpty'))}</div>`;
+      return;
+    }
+    // 最新在上：index=0 表示撤销栈顶（最近一次操作）
+    list.innerHTML = this._undoStack.slice().reverse().map((a, d) => {
+      const time = new Date(a.time || Date.now()).toLocaleTimeString();
+      const countNote = d > 0 ? t('undoHistoryAlsoLater', { n: d }) : '';
+      return `<div class="undo-item">
+        <div class="undo-main">
+          <div class="undo-label">${this._escUndo(a.label)}</div>
+          <div class="undo-time">${time}${countNote}</div>
+        </div>
+        <button class="btn btn-outline btn-sm undo-btn" data-undo-index="${d}">${this._escUndo(t('undo'))}</button>
+      </div>`;
+    }).join('');
+  },
 
   /** Push an undoable action. action = {label, undo: async fn} */
   pushUndo(label, undoFn) {
     this._undoStack.push({ label, undo: undoFn, time: Date.now() });
     if (this._undoStack.length > this._undoMax) this._undoStack.shift();
+    this._renderUndoUI();
     // Show undo toast with click-to-undo
     const container = document.getElementById('toast-container');
     if (!container) return;
     this._removeUndoToast();
     const toast = document.createElement('div');
     toast.className = 'toast toast-info';
-    toast.innerHTML = `<span>${label}</span> <a href="#" style="color:var(--brand);margin-left:8px;font-weight:600">${t('undo')}</a>`;
+    toast.innerHTML = `<span>${this._escUndo(label)}</span> <a href="#" style="color:var(--brand);margin-left:8px;font-weight:600">${t('undo')}</a>`;
     toast.querySelector('a').addEventListener('click', (e) => { e.preventDefault(); this.undoLast(); });
     container.appendChild(toast);
     this._undoToast = toast;
@@ -830,17 +1042,37 @@ const App = {
     this._undoToast = null;
   },
 
+  /**
+   * 撤销到指定记录（index=0 撤销最新一条；index=N 连同其后的 N 条一并撤销）。
+   * 供“撤销记录”面板使用。
+   */
+  async undoTo(index = 0) {
+    if (this._undoing) return;
+    if (!this._undoStack.length) { this.toast(t('undoNone'), 'info'); return; }
+    const n = Math.max(1, Math.min(this._undoStack.length, (parseInt(index, 10) || 0) + 1));
+    this._undoing = true;
+    let lastLabel = '';
+    try {
+      for (let k = 0; k < n; k++) {
+        const action = this._undoStack.pop();
+        if (!action) break;
+        await action.undo();
+        lastLabel = action.label;
+      }
+      if (lastLabel) this.toast(t('appUndoneLabel', { label: lastLabel }), 'success');
+    } catch (e) {
+      this.toast(t('appUndoFail', { msg: (e && e.message) || String(e) }), 'error');
+    } finally {
+      this._undoing = false;
+      this._removeUndoToast();
+      this._renderUndoUI();
+    }
+  },
+
   /** Undo the most recent action. */
   async undoLast() {
-    const action = this._undoStack.pop();
-    if (!action) { this.toast(t('undoNone'), 'info'); return; }
-    try {
-      await action.undo();
-      this.toast(t('appUndoneLabel', { label: action.label }), 'success');
-    } catch (e) {
-      this.toast(t('appUndoFail', { msg: e.message }), 'error');
-    }
-    this._removeUndoToast();
+    if (!this._undoStack.length) { this.toast(t('undoNone'), 'info'); return; }
+    await this.undoTo(0);
   },
 
   // ── Backend Events ──

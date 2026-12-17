@@ -34,6 +34,13 @@
 
   <!-- ── Toast Container ── -->
   <div id="toast-container"></div>
+  <div id="global-drop-overlay" class="global-drop-overlay hidden">
+    <div class="drop-box">
+      <i class="ph ph-folder-open"></i>
+      <div class="drop-title" data-i18n="navDropTitle">释放以导入文件夹到素材库</div>
+      <div class="drop-sub" data-i18n="navDropSub">仅导入素材库，不会自动进入修图；支持同时拖入多个文件夹</div>
+    </div>
+  </div>
 
   <!-- ── Loading Overlay ── -->
   <div id="loading-overlay" class="loading-overlay hidden">
@@ -132,16 +139,30 @@
       <button class="nav-tab nav-dropdown-toggle" data-group="shooting">
         <i class="ph ph-camera"></i> <span data-i18n="navShooting">拍摄</span> <i class="ph ph-caret-down nav-caret"></i>
       </button>
-      <button class="nav-tab" data-page="catalog"><i class="ph ph-folders"></i> <span data-i18n="navCatalog">目录</span></button>
-      <button class="nav-tab nav-dropdown-toggle" data-group="culling">
-        <i class="ph ph-image"></i> <span data-i18n="navCulling">选片</span> <i class="ph ph-caret-down nav-caret"></i>
+      <button class="nav-tab" data-page="catalog"><i class="ph ph-folders"></i> <span data-i18n="navCatalog">素材库</span></button>
+      <button class="nav-tab" data-page="photo-edit"><i class="ph ph-sliders-horizontal"></i> <span data-i18n="navRetouch">修图</span></button>
+      <button class="nav-tab" data-page="compose"><i class="ph ph-stack"></i> <span data-i18n="navCompose">合成</span></button>
+      <button class="nav-tab" data-page="photo-select"><i class="ph ph-image"></i> <span data-i18n="navCulling">选片</span></button>
+      <button class="nav-tab nav-dropdown-toggle" data-group="deliver">
+        <i class="ph ph-export"></i> <span data-i18n="navDeliver">交付</span> <i class="ph ph-caret-down nav-caret"></i>
       </button>
-      <button class="nav-tab" data-page="cloud"><i class="ph ph-cloud"></i> <span data-i18n="dashCloud">云端</span></button>
       <button class="nav-tab nav-dropdown-toggle" data-group="ai-smart">
         <i class="ph ph-sparkle"></i> <span data-i18n="navAISmart">AI智能</span> <i class="ph ph-caret-down nav-caret"></i>
       </button>
       <button class="nav-tab" data-page="settings"><i class="ph ph-gear"></i> <span data-i18n="dashSettings">设置</span></button>
     </div>
+    <div class="nav-import-group">
+      <button id="btn-global-import" class="btn btn-outline btn-sm" data-i18n-title="navImportTip" title="导入文件夹到素材库（支持多选与拖拽）">
+        <i class="ph ph-folder-plus"></i> <span data-i18n="navImport">导入</span>
+      </button>
+      <button id="btn-global-import-more" class="btn btn-outline btn-sm" data-i18n-title="navImportRecent" title="最近导入的文件夹">
+        <i class="ph ph-caret-down"></i>
+      </button>
+      <div id="import-menu" class="import-menu hidden"></div>
+    </div>
+    <button id="undo-chip" class="btn btn-ghost btn-sm hidden" data-i18n-title="undoHistoryTip" title="撤销记录">
+      <i class="ph ph-arrow-u-up-left"></i> <span id="undo-count" class="undo-count">0</span>
+    </button>
     <button id="activity-chip" class="activity-chip hidden" data-i18n-title="actChipTip" title="后台活动">
       <i class="ph ph-pulse"></i> <span id="activity-count" class="activity-count">0</span>
     </button>
@@ -271,6 +292,10 @@
             <label data-i18n="ccFolderName">文件夹名</label>
             <input type="text" id="copy-folder-name" value="{date}">
             <span class="hint" id="folder-preview">→ </span>
+          </div>
+          <div class="form-group" style="min-width:190px">
+            <label>&nbsp;</label>
+            <button id="btn-cc-to-edit" class="btn btn-outline"><i class="ph ph-sliders-horizontal"></i> <span data-i18n="ccToRetouch">拷卡文件夹直接进入修图</span></button>
           </div>
         </div></div>
         <div class="card"><div class="card-header"><i class="ph ph-gear"></i> <span data-i18n="ccCamera">相机机型 & 过滤</span></div><div class="card-body row">
@@ -641,6 +666,7 @@
               <div class="pe-crop-handle" data-h="sw"></div><div class="pe-crop-handle" data-h="se"></div>
             </div>
           </div>
+          <div id="pe-persp-grid" class="pe-persp-grid" aria-hidden="true"></div>
           <div id="pe-zoom-minimap" class="pe-zoom-minimap hidden" data-i18n-title="peZoomMiniTip" title="放大时显示当前视野在整张照片中的位置">
             <img id="pe-zoom-minimap-img" alt="">
             <div id="pe-zoom-minimap-rect"></div>
@@ -682,7 +708,9 @@
           <button id="pe-auto" class="btn btn-outline btn-sm" data-i18n-title="peAutoTitle" title="自动增强"><i class="ph ph-sparkle"></i> <span data-i18n="peAuto">自动</span></button>
           <button id="pe-ai-tone" class="btn btn-outline btn-sm" data-i18n-title="peAiToneTitle" title="AI 自动修图：预测 LR 式调色参数并应用（规则层自动兜底）"><i class="ph ph-magic-wand"></i> <span data-i18n="peAiTone">AI 修图</span></button>
           <button id="pe-compare" class="btn btn-outline btn-sm" data-i18n-title="peCompareTitle" title="修改前后对比"><i class="ph ph-columns"></i> <span data-i18n="peCompare">对比</span></button>
-          <button id="pe-batch" class="btn btn-outline btn-sm" data-i18n-title="peBatchTitle" title="把当前编辑应用到本列表全部照片"><i class="ph ph-copy"></i> <span data-i18n="peBatch">批量应用</span></button>
+          <button id="pe-batch" class="btn btn-outline btn-sm" data-i18n-title="peBatchTitle" title="按字段批量应用到已选照片"><i class="ph ph-copy"></i> <span data-i18n="peBatch">批量应用</span></button>
+          <button id="pe-export-mark" class="btn btn-outline btn-sm" data-i18n-title="peExportMarkTip" title="标记导出：自动出现在批量导出页"><i class="ph ph-flag"></i> <span data-i18n="peExportMark">标记导出</span></button>
+          <button id="pe-export-current" class="btn btn-outline btn-sm" data-i18n-title="peExportCurrentTip" title="临时导出当前照片（格式/尺寸/水印可选）"><i class="ph ph-export"></i> <span data-i18n="peExportCurrent">导出当前…</span></button>
           <button id="pe-reset" class="btn btn-outline btn-sm" data-i18n-title="peResetTitle" title="重置所有编辑"><i class="ph ph-arrow-counter-clockwise"></i> <span data-i18n="peReset">重置</span></button>
         </div>
         <div id="pe-toolrail" class="pe-toolrail">
@@ -814,6 +842,20 @@
             </div>
           </div>
           <div class="edit-slider-row"><span><i class="ph ph-ruler"></i> <span data-i18n="peStraighten">水平校正</span></span><input type="range" id="pe-straighten" min="-100" max="100" value="0" step="2"><span class="edit-val" id="pe-straighten-val">0.0°</span></div>
+          <div id="pe-persp-section" class="pe-persp-section">
+            <div class="pe-subsection"><i class="ph ph-perspective"></i> <span data-i18n="pePerspSection">透视校准</span>
+              <span class="pe-persp-tools">
+                <button id="pe-persp-auto" class="btn btn-outline btn-sm" data-i18n-title="pePerspAutoTip" title="自动检测建筑竖直轮廓并建议垂直透视值"><i class="ph ph-magic-wand"></i> <span data-i18n="pePerspAuto">自动垂直</span></button>
+                <label class="pe-persp-check" data-i18n-title="pePerspAutoCropTip" title="自动裁掉透视变换后的黑边，输出最大内接矩形"><input type="checkbox" id="pe-persp-autocrop" checked> <span data-i18n="pePerspAutoCrop">自动裁边</span></label>
+                <label class="pe-persp-check" data-i18n-title="pePerspGridTip" title="显示构图网格辅助对齐"><input type="checkbox" id="pe-persp-grid-toggle"> <span data-i18n="pePerspGrid">网格</span></label>
+                <button id="pe-persp-reset" class="btn btn-ghost btn-sm" data-i18n="pePerspReset">重置</button>
+              </span>
+            </div>
+            <div class="edit-slider-row"><span><i class="ph ph-arrows-down-up"></i> <span data-i18n="pePerspVertical">垂直透视</span></span><input type="range" id="pe-persp-vertical" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-persp-vertical-val">0.0°</span></div>
+            <div class="edit-slider-row"><span><i class="ph ph-arrows-left-right"></i> <span data-i18n="pePerspHorizontal">水平透视</span></span><input type="range" id="pe-persp-horizontal" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-persp-horizontal-val">0.0°</span></div>
+            <div class="edit-slider-row"><span><i class="ph ph-magnifying-glass-plus"></i> <span data-i18n="pePerspScale">透视缩放</span></span><input type="range" id="pe-persp-scale" min="100" max="200" value="100" step="1"><span class="edit-val" id="pe-persp-scale-val">100%</span></div>
+            <div id="pe-persp-info" class="pe-persp-info"></div>
+          </div>
           <div class="edit-slider-row"><span><i class="ph ph-sun"></i> <span data-i18n="peExposure">曝光</span></span><input type="range" id="pe-exposure" min="-30" max="30" value="0" step="1"><span class="edit-val" id="pe-exposure-val">0.0</span></div>
           <div id="pe-raw-group" hidden>
             <div class="edit-slider-row"><span><i class="ph ph-camera"></i> <span data-i18n="peDevWb">白平衡基准</span></span>
@@ -865,29 +907,63 @@
             </div>
             <div class="pe-curve-wrap"><canvas id="pe-curve-canvas"></canvas></div>
             <div class="pe-curve-hint" data-i18n="peCurveHint">拖动控制点调整 · 点击添加 · 双击删除</div>
-            <div class="pe-subsection"><i class="ph ph-rainbow"></i> <span data-i18n="peHslSection">HSL 分色</span></div>
-            <div class="pe-dot-row" id="pe-hsl-dots">
-              <button class="pe-dot active" data-domain="red" style="--dot:#e5484d" data-i18n-title="peHslRed" title="红"></button>
-              <button class="pe-dot" data-domain="orange" style="--dot:#f76b15" data-i18n-title="peHslOrange" title="橙"></button>
-              <button class="pe-dot" data-domain="yellow" style="--dot:#f5d90a" data-i18n-title="peHslYellow" title="黄"></button>
-              <button class="pe-dot" data-domain="green" style="--dot:#30a46c" data-i18n-title="peHslGreen" title="绿"></button>
-              <button class="pe-dot" data-domain="aqua" style="--dot:#12a594" data-i18n-title="peHslAqua" title="青"></button>
-              <button class="pe-dot" data-domain="blue" style="--dot:#3e63dd" data-i18n-title="peHslBlue" title="蓝"></button>
-              <button class="pe-dot" data-domain="purple" style="--dot:#8e4ec6" data-i18n-title="peHslPurple" title="紫"></button>
-              <button class="pe-dot" data-domain="magenta" style="--dot:#d6409f" data-i18n-title="peHslMagenta" title="品红"></button>
+            <div class="pe-subsection"><i class="ph ph-swatches"></i> <span data-i18n="peMixerSection">混色器</span>
+              <button id="pe-hsl-reset-color" class="pe-sec-btn pe-mixer-reset" data-i18n-title="peHslResetColorTip" title="重置当前颜色域"><i class="ph ph-arrow-counter-clockwise"></i></button>
             </div>
-            <div class="edit-slider-row"><span><i class="ph ph-paint-brush"></i> <span data-i18n="peHslHue">色相</span></span><input type="range" id="pe-hsl-hue" min="-50" max="50" value="0" step="1"><span class="edit-val" id="pe-hsl-hue-val">0°</span></div>
-            <div class="edit-slider-row"><span><i class="ph ph-drop-half"></i> <span data-i18n="peSaturation">饱和度</span></span><input type="range" id="pe-hsl-sat" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-hsl-sat-val">0.0</span></div>
-            <div class="edit-slider-row"><span><i class="ph ph-sun"></i> <span data-i18n="peHslLum">明度</span></span><input type="range" id="pe-hsl-lum" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-hsl-lum-val">0.0</span></div>
-            <div class="pe-subsection"><i class="ph ph-gradient"></i> <span data-i18n="peGradingSection">颜色分级</span></div>
-            <div class="pe-dot-row" id="pe-cg-zones">
-              <button class="pe-zone active" data-zone="shadows" data-i18n="peShadows">阴影</button>
-              <button class="pe-zone" data-zone="midtones" data-i18n="peMidtones">中间调</button>
-              <button class="pe-zone" data-zone="highlights" data-i18n="peHighlights">高光</button>
+            <div class="pe-dot-row pe-mixer-row" id="pe-hsl-dots">
+              <button class="pe-dot pe-mixer-block active" data-domain="red" style="--dot:#e5484d" data-i18n-title="peHslRed" title="红"></button>
+              <button class="pe-dot pe-mixer-block" data-domain="orange" style="--dot:#f76b15" data-i18n-title="peHslOrange" title="橙"></button>
+              <button class="pe-dot pe-mixer-block" data-domain="yellow" style="--dot:#f5d90a" data-i18n-title="peHslYellow" title="黄"></button>
+              <button class="pe-dot pe-mixer-block" data-domain="green" style="--dot:#30a46c" data-i18n-title="peHslGreen" title="绿"></button>
+              <button class="pe-dot pe-mixer-block" data-domain="aqua" style="--dot:#12a594" data-i18n-title="peHslAqua" title="青"></button>
+              <button class="pe-dot pe-mixer-block" data-domain="blue" style="--dot:#3e63dd" data-i18n-title="peHslBlue" title="蓝"></button>
+              <button class="pe-dot pe-mixer-block" data-domain="purple" style="--dot:#8e4ec6" data-i18n-title="peHslPurple" title="紫"></button>
+              <button class="pe-dot pe-mixer-block" data-domain="magenta" style="--dot:#d6409f" data-i18n-title="peHslMagenta" title="品红"></button>
             </div>
-            <div class="edit-slider-row"><span><i class="ph ph-paint-brush"></i> <span data-i18n="peHslHue">色相</span></span><input type="range" id="pe-cg-hue" min="0" max="360" value="0" step="1"><span class="edit-val" id="pe-cg-hue-val">0°</span></div>
-            <div class="edit-slider-row"><span><i class="ph ph-drop-half"></i> <span data-i18n="peSaturation">饱和度</span></span><input type="range" id="pe-cg-sat" min="0" max="10" value="0" step="1"><span class="edit-val" id="pe-cg-sat-val">0.0</span></div>
-            <div class="edit-slider-row"><span><i class="ph ph-sun"></i> <span data-i18n="peHslLum">明度</span></span><input type="range" id="pe-cg-lum" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-cg-lum-val">0.0</span></div>
+            <div class="edit-slider-row pe-mixer-slider"><span><i class="ph ph-paint-brush"></i> <span data-i18n="peHslHue">色相</span></span><input type="range" id="pe-hsl-hue" class="pe-grad-hue" min="-50" max="50" value="0" step="1"><span class="edit-val" id="pe-hsl-hue-val">0°</span></div>
+            <div class="edit-slider-row pe-mixer-slider"><span><i class="ph ph-drop-half"></i> <span data-i18n="peSaturation">饱和度</span></span><input type="range" id="pe-hsl-sat" class="pe-grad-hsl-sat" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-hsl-sat-val">0.0</span></div>
+            <div class="edit-slider-row pe-mixer-slider"><span><i class="ph ph-sun"></i> <span data-i18n="peHslLum">明度</span></span><input type="range" id="pe-hsl-lum" class="pe-grad-hsl-lum" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-hsl-lum-val">0.0</span></div>
+            <div class="pe-subsection"><i class="ph ph-gradient"></i> <span data-i18n="peWheelsSection">色轮</span>
+              <button id="pe-cg-legacy-toggle" class="pe-sec-btn pe-legacy-toggle" data-i18n-title="peLegacySlidersTip" title="显示/隐藏旧版三向分级滑杆"><i class="ph ph-sliders"></i> <span data-i18n="peLegacySliders">旧滑杆</span></button>
+            </div>
+            <div class="pe-wheels" id="pe-wheels">
+              <div class="pe-wheel-card" data-zone="shadows">
+                <div class="pe-wheel-top"><span class="pe-wheel-name" data-i18n="peWheelShadows">阴影</span><button class="pe-wheel-reset" data-zone="shadows" data-i18n-title="peWheelResetTip" title="复位此色轮"><i class="ph ph-arrow-counter-clockwise"></i></button></div>
+                <div class="pe-wheel-wrap" data-zone="shadows"><canvas class="pe-wheel-canvas" id="pe-wheel-canvas-shadows" width="112" height="112"></canvas><span class="pe-wheel-marker" id="pe-wheel-marker-shadows"></span></div>
+                <div class="edit-slider-row pe-wheel-lum-row"><span><i class="ph ph-sun"></i> <span data-i18n="peHslLum">明度</span></span><input type="range" id="pe-wheel-lum-shadows" class="pe-wheel-lum" data-zone="shadows" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-wheel-lum-shadows-val">0.0</span></div>
+                <div class="pe-wheel-readout" id="pe-wheel-readout-shadows">H 0° · S 0%</div>
+              </div>
+              <div class="pe-wheel-card" data-zone="midtones">
+                <div class="pe-wheel-top"><span class="pe-wheel-name" data-i18n="peWheelMidtones">中间调</span><button class="pe-wheel-reset" data-zone="midtones" data-i18n-title="peWheelResetTip" title="复位此色轮"><i class="ph ph-arrow-counter-clockwise"></i></button></div>
+                <div class="pe-wheel-wrap" data-zone="midtones"><canvas class="pe-wheel-canvas" id="pe-wheel-canvas-midtones" width="112" height="112"></canvas><span class="pe-wheel-marker" id="pe-wheel-marker-midtones"></span></div>
+                <div class="edit-slider-row pe-wheel-lum-row"><span><i class="ph ph-sun"></i> <span data-i18n="peHslLum">明度</span></span><input type="range" id="pe-wheel-lum-midtones" class="pe-wheel-lum" data-zone="midtones" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-wheel-lum-midtones-val">0.0</span></div>
+                <div class="pe-wheel-readout" id="pe-wheel-readout-midtones">H 0° · S 0%</div>
+              </div>
+              <div class="pe-wheel-card" data-zone="highlights">
+                <div class="pe-wheel-top"><span class="pe-wheel-name" data-i18n="peWheelHighlights">高光</span><button class="pe-wheel-reset" data-zone="highlights" data-i18n-title="peWheelResetTip" title="复位此色轮"><i class="ph ph-arrow-counter-clockwise"></i></button></div>
+                <div class="pe-wheel-wrap" data-zone="highlights"><canvas class="pe-wheel-canvas" id="pe-wheel-canvas-highlights" width="112" height="112"></canvas><span class="pe-wheel-marker" id="pe-wheel-marker-highlights"></span></div>
+                <div class="edit-slider-row pe-wheel-lum-row"><span><i class="ph ph-sun"></i> <span data-i18n="peHslLum">明度</span></span><input type="range" id="pe-wheel-lum-highlights" class="pe-wheel-lum" data-zone="highlights" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-wheel-lum-highlights-val">0.0</span></div>
+                <div class="pe-wheel-readout" id="pe-wheel-readout-highlights">H 0° · S 0%</div>
+              </div>
+              <div class="pe-wheel-card" data-zone="offset">
+                <div class="pe-wheel-top"><span class="pe-wheel-name" data-i18n="peWheelOffset">全局 Offset</span><button class="pe-wheel-reset" data-zone="offset" data-i18n-title="peWheelResetTip" title="复位此色轮"><i class="ph ph-arrow-counter-clockwise"></i></button></div>
+                <div class="pe-wheel-wrap" data-zone="offset"><canvas class="pe-wheel-canvas" id="pe-wheel-canvas-offset" width="112" height="112"></canvas><span class="pe-wheel-marker" id="pe-wheel-marker-offset"></span></div>
+                <div class="edit-slider-row pe-wheel-lum-row"><span><i class="ph ph-sun"></i> <span data-i18n="peHslLum">明度</span></span><input type="range" id="pe-wheel-lum-offset" class="pe-wheel-lum" data-zone="offset" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-wheel-lum-offset-val">0.0</span></div>
+                <div class="pe-wheel-readout" id="pe-wheel-readout-offset">H 0° · S 0%</div>
+              </div>
+            </div>
+            <div class="pe-wheel-hint" data-i18n="peWheelsHint">拖动色轮选色相/饱和度，下方滑杆调明度；双击色轮或点 ↺ 复位。</div>
+            <div id="pe-cg-legacy" class="pe-cg-legacy hidden">
+              <div class="pe-cg-legacy-head"><span data-i18n="peLegacySlidersHint">旧版三向颜色分级滑杆（兼容旧预设 / LR 参数）</span></div>
+              <div class="pe-dot-row" id="pe-cg-zones">
+                <button class="pe-zone active" data-zone="shadows" data-i18n="peShadows">阴影</button>
+                <button class="pe-zone" data-zone="midtones" data-i18n="peMidtones">中间调</button>
+                <button class="pe-zone" data-zone="highlights" data-i18n="peHighlights">高光</button>
+              </div>
+              <div class="edit-slider-row"><span><i class="ph ph-paint-brush"></i> <span data-i18n="peHslHue">色相</span></span><input type="range" id="pe-cg-hue" min="0" max="360" value="0" step="1"><span class="edit-val" id="pe-cg-hue-val">0°</span></div>
+              <div class="edit-slider-row"><span><i class="ph ph-drop-half"></i> <span data-i18n="peSaturation">饱和度</span></span><input type="range" id="pe-cg-sat" min="0" max="10" value="0" step="1"><span class="edit-val" id="pe-cg-sat-val">0.0</span></div>
+              <div class="edit-slider-row"><span><i class="ph ph-sun"></i> <span data-i18n="peHslLum">明度</span></span><input type="range" id="pe-cg-lum" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-cg-lum-val">0.0</span></div>
+            </div>
             <div class="pe-subsection"><i class="ph ph-frame-corners"></i> <span data-i18n="peCalSection">校准 (Calibration)</span></div>
             <div class="edit-slider-row"><span><i class="ph ph-moon"></i> <span data-i18n="peCalShadowsTint">阴影色调</span></span><input type="range" id="pe-cal-shadows-tint" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-cal-shadows-tint-val">0</span></div>
             <div class="edit-slider-row"><span><i class="ph ph-square-half"></i> <span data-i18n="peCalRHue">红原色·色相</span></span><input type="range" id="pe-cal-r-hue" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-cal-r-hue-val">0</span></div>
@@ -1044,6 +1120,18 @@
         <button id="activity-close" class="btn btn-ghost btn-sm" data-i18n-title="close" title="关闭"><i class="ph ph-x"></i></button>
       </div>
       <div id="activity-list" class="act-list"></div>
+    </div>
+
+    <div id="undo-panel" class="undo-panel hidden">
+      <div class="act-head">
+        <i class="ph ph-arrow-u-up-left"></i>
+        <span data-i18n="undoHistoryTitle">撤销记录</span>
+        <span id="undo-panel-count" class="badge">0</span>
+        <span style="flex:1"></span>
+        <button id="undo-clear" class="btn btn-ghost btn-sm" data-i18n="undoHistoryClear">清空记录</button>
+        <button id="undo-close" class="btn btn-ghost btn-sm" data-i18n-title="close" title="关闭"><i class="ph ph-x"></i></button>
+      </div>
+      <div id="undo-list" class="undo-list"></div>
     </div>
 
     <!-- ── Command Palette (Ctrl+K) ── -->
@@ -1332,6 +1420,7 @@
             <span class="pep-sep"></span>
             <button id="btn-pep-pick-files" class="btn btn-primary btn-sm"><i class="ph ph-images"></i> <span data-i18n="pepPickFiles">选取照片</span></button>
             <button id="btn-pep-pick-folder" class="btn btn-outline btn-sm"><i class="ph ph-folder-plus"></i> <span data-i18n="pepPickFolder">选取文件夹</span></button>
+            <button id="btn-pep-fullscreen" class="btn btn-outline btn-sm" disabled data-i18n-title="pepFullscreenTip" title="以全屏工作区打开当前照片"><i class="ph ph-arrows-out"></i> <span data-i18n="pepFullscreen">全屏修图</span></button>
           </div>
           <div class="pep-toolbar pep-toolbar2">
             <button id="btn-pep-sel-all" class="btn btn-ghost btn-sm" data-i18n="pepSelAll">全选</button>
@@ -1339,10 +1428,11 @@
             <button id="btn-pep-wb-clear" class="btn btn-ghost btn-sm" data-i18n="pepWbClear">清空工作台</button>
             <span id="pep-sel-count" class="badge hidden"></span>
             <span style="flex:1"></span>
-            <select id="pep-filter" class="pe-select" style="width:auto;font-size:11px" data-i18n-title="pepFilterTip" title="评审筛选：候选 / 星级">
+            <select id="pep-filter" class="pe-select" style="width:auto;font-size:11px" data-i18n-title="pepFilterTip" title="评审筛选：候选 / 星级 / 标记导出">
               <option value="all" data-i18n="pepFilterAll">全部照片</option>
               <option value="candidates" data-i18n="pepFilterCandidates">仅候选</option>
               <option value="stars3" data-i18n="pepFilterStars">3 星以上</option>
+              <option value="marked" data-i18n="pepFilterMarked">仅标记导出</option>
             </select>
             <span id="pep-count" class="badge"></span>
             <button id="btn-pep-compare" class="btn btn-outline btn-sm" disabled><i class="ph ph-columns"></i> <span id="pep-compare-label" data-i18n="pepCompare">对比</span></button>
@@ -1360,6 +1450,8 @@
               <span data-i18n="pePresetAdaptive">自适应</span>
             </label>
             <button id="btn-pep-preset" class="btn btn-outline btn-sm" disabled><i class="ph ph-bookmarks"></i> <span data-i18n="pepPresetApply">套用到选中</span></button>
+            <span class="pep-sep"></span>
+            <button id="btn-pep-ai-tone" class="btn btn-outline btn-sm" disabled data-i18n-title="pepAiToneTip" title="对选中照片逐张做 AI 定调（独立预测，不套用同一份参数）"><i class="ph ph-magic-wand"></i> <span data-i18n="pepAiTone">AI 定调</span></button>
           </div>
         </div></div>
         <div id="pep-empty" class="pep-empty">
@@ -1373,6 +1465,149 @@
           <div class="pep-empty-desc" data-i18n="pepFilterEmptyDesc">切换到「全部照片」，或给照片标记候选/星级。</div>
         </div>
         <div id="pep-grid" class="pep-grid"></div>
+      </div>
+    </section>
+
+    <!-- ── Compose (HDR / RAW stack / Panorama; 0.12.0) ── -->
+    <section id="page-compose" class="page">
+      <div class="page-inner">
+        <div class="card compose-card">
+          <div class="card-header compose-header">
+            <i class="ph ph-stack"></i>
+            <span data-i18n="composeTitle">合成</span>
+            <span class="compose-tabs" id="compose-tabs">
+              <button class="compose-tab active" data-tab="hdr"><i class="ph ph-stack"></i> <span data-i18n="composeTabHdr">包围曝光 HDR</span></button>
+              <button class="compose-tab" data-tab="stack"><i class="ph ph-layers"></i> <span data-i18n="composeTabStack">RAW 堆栈</span></button>
+              <button class="compose-tab" data-tab="pano"><i class="ph ph-panorama"></i> <span data-i18n="composeTabPano">全景拼接</span></button>
+            </span>
+          </div>
+          <div class="card-body compose-body">
+            <div id="compose-hdr-panel" class="compose-panel">
+              <p class="compose-hint" data-i18n="composeHdrHint">把同场景多张不同曝光（包围曝光）的照片一键合成 10-bit HDR：自动识别分组、手持对齐、去鬼影，输出 16-bit TIFF（10-bit 精度）+ JPEG 预览，不改原图。</p>
+              <div class="compose-steps">
+                <section class="compose-step">
+                  <div class="compose-step-head"><span class="compose-step-num">1</span><span data-i18n="composeStep1">添加素材</span>
+                    <span id="compose-candidate-count" class="badge">0</span><span style="flex:1"></span>
+                    <button id="compose-add-batch" class="btn btn-outline btn-sm" data-i18n-title="composeAddBatchTip" title="加入工作台当前批次的全部照片"><i class="ph ph-stack"></i> <span data-i18n="composeAddBatch">当前批次</span></button>
+                    <button id="compose-add-files" class="btn btn-outline btn-sm"><i class="ph ph-images"></i> <span data-i18n="composeAddFiles">选择照片</span></button>
+                    <button id="compose-add-folder" class="btn btn-outline btn-sm"><i class="ph ph-folder-plus"></i> <span data-i18n="composeAddFolder">选择文件夹</span></button>
+                    <button id="compose-clear" class="btn btn-ghost btn-sm"><i class="ph ph-trash"></i> <span data-i18n="composeClear">清空</span></button>
+                  </div>
+                  <div id="compose-candidates" class="compose-candidates"></div>
+                  <div class="compose-sel-row">
+                    <button id="compose-select-all-cand" class="btn btn-ghost btn-sm" data-i18n="composeSelAll">全选</button>
+                    <button id="compose-select-none-cand" class="btn btn-ghost btn-sm" data-i18n="composeSelNone">清空选择</button>
+                    <button id="compose-make-group" class="btn btn-outline btn-sm" disabled><i class="ph ph-link"></i> <span data-i18n="composeMakeGroup">将勾选照片合并为一组</span></button>
+                    <span id="compose-cand-sel-count" class="badge hidden"></span>
+                  </div>
+                </section>
+                <section class="compose-step">
+                  <div class="compose-step-head"><span class="compose-step-num">2</span><span data-i18n="composeStep2">识别分组</span>
+                    <span id="compose-group-count" class="badge">0</span><span style="flex:1"></span>
+                    <button id="compose-detect" class="btn btn-primary btn-sm"><i class="ph ph-sparkle"></i> <span data-i18n="composeDetect">自动识别分组</span></button>
+                  </div>
+                  <p class="compose-subhint" data-i18n="composeGroupHint">按拍摄时间、同相机、画面相似度与曝光差自动分组（2–7 张/组）；也可以在上方勾选照片手动合并为一组或移除分组。</p>
+                  <div id="compose-groups" class="compose-groups"></div>
+                  <div id="compose-singles" class="compose-singles"></div>
+                </section>
+                <section class="compose-step">
+                  <div class="compose-step-head"><span class="compose-step-num">3</span><span data-i18n="composeStep3">合成参数</span></div>
+                  <div class="compose-params">
+                    <label class="compose-check"><input type="checkbox" id="compose-align" checked> <span data-i18n="composeAlign">自动对齐（手持晃动校正）</span></label>
+                    <label class="compose-check"><input type="checkbox" id="compose-deghost-chk" checked> <span data-i18n="composeDeghost">去鬼影</span>
+                      <input type="range" id="compose-deghost" min="0" max="100" value="50" step="5" style="width:130px">
+                      <span id="compose-deghost-val" class="edit-val">50%</span></label>
+                    <div class="compose-dest-row"><span data-i18n="composeDest">输出文件夹</span>
+                      <input type="text" id="compose-dest" class="compose-input" readonly data-i18n-placeholder="composeDestPlaceholder" placeholder="默认：与素材同目录">
+                      <button id="compose-dest-pick" class="btn btn-outline btn-sm" data-i18n="composeDestPick">选择…</button>
+                      <button id="compose-dest-clear" class="btn btn-ghost btn-sm" data-i18n="composeDestDefault">默认</button>
+                    </div>
+                    <div class="compose-note"><i class="ph ph-info"></i> <span data-i18n="composeOutputNote">输出 10-bit 精度 TIFF（16-bit 容器）+ JPEG 预览；文件名 &lt;原名&gt;_hdr，冲突自动编号，绝不覆盖已有文件。</span></div>
+                  </div>
+                </section>
+                <section class="compose-step">
+                  <div class="compose-step-head"><span class="compose-step-num">4</span><span data-i18n="composeStep4">预览与合成</span>
+                    <span style="flex:1"></span>
+                    <button id="compose-preview-btn" class="btn btn-outline btn-sm"><i class="ph ph-eye"></i> <span data-i18n="composePreview">预览</span></button>
+                    <button id="compose-start" class="btn btn-primary btn-sm" disabled><i class="ph ph-play"></i> <span data-i18n="composeStart">开始合成</span></button>
+                    <button id="compose-cancel" class="btn btn-outline btn-sm hidden"><i class="ph ph-x"></i> <span data-i18n="composeCancel">取消</span></button>
+                  </div>
+                  <div class="compose-preview-wrap">
+                    <div id="compose-preview-empty" class="compose-preview-empty"><i class="ph ph-image"></i><span data-i18n="composePreviewEmpty">点击「预览」查看所选分组的融合效果（低分辨率，不写文件）</span></div>
+                    <img id="compose-preview-img" class="compose-preview-img hidden" alt="">
+                    <div id="compose-preview-info" class="compose-preview-info"></div>
+                  </div>
+                  <div id="compose-progress" class="compose-progress hidden">
+                    <div class="progress-bar"><div id="compose-progress-fill" class="progress-fill" style="width:0%"></div></div>
+                    <span id="compose-progress-text" class="compose-progress-text"></span>
+                  </div>
+                  <div id="compose-results" class="compose-results"></div>
+                </section>
+              </div>
+            </div>
+            <div id="compose-stack-panel" class="compose-panel hidden">
+              <p class="compose-hint" data-i18n="composeStackHint">把同机位拍摄的多张照片堆叠：平均（模拟长曝光 / 降噪）、中值（去除移动物体）、最大值（星轨 / 光绘）。RAW 原生 16-bit 线性输入，输出 16-bit TIFF + JPEG 预览，不改原图。</p>
+              <div class="compose-steps">
+                <section class="compose-step">
+                  <div class="compose-step-head"><span class="compose-step-num">1</span><span data-i18n="composeStep1">添加素材</span>
+                    <span id="compose-stack-cand-count" class="badge">0</span><span style="flex:1"></span>
+                    <button id="compose-stack-add-batch" class="btn btn-outline btn-sm" data-i18n-title="composeAddBatchTip" title="加入工作台当前批次的全部照片"><i class="ph ph-stack"></i> <span data-i18n="composeAddBatch">当前批次</span></button>
+                    <button id="compose-stack-add-files" class="btn btn-outline btn-sm"><i class="ph ph-images"></i> <span data-i18n="composeAddFiles">选择照片</span></button>
+                    <button id="compose-stack-add-folder" class="btn btn-outline btn-sm"><i class="ph ph-folder-plus"></i> <span data-i18n="composeAddFolder">选择文件夹</span></button>
+                    <button id="compose-stack-clear" class="btn btn-ghost btn-sm"><i class="ph ph-trash"></i> <span data-i18n="composeClear">清空</span></button>
+                  </div>
+                  <div id="compose-stack-candidates" class="compose-candidates"></div>
+                </section>
+                <section class="compose-step">
+                  <div class="compose-step-head"><span class="compose-step-num">2</span><span data-i18n="composeStackModeTitle">堆栈模式</span></div>
+                  <div class="compose-modes" id="compose-stack-modes">
+                    <button class="compose-mode active" data-smode="average"><i class="ph ph-arrows-merge"></i><span data-i18n="composeStackModeAverage">平均</span><small data-i18n="composeStackModeAverageDesc">长曝光 / 降噪</small></button>
+                    <button class="compose-mode" data-smode="median"><i class="ph ph-grid-four"></i><span data-i18n="composeStackModeMedian">中值</span><small data-i18n="composeStackModeMedianDesc">去除移动物 / 降噪</small></button>
+                    <button class="compose-mode" data-smode="maximum"><i class="ph ph-star"></i><span data-i18n="composeStackModeMaximum">最大值</span><small data-i18n="composeStackModeMaximumDesc">星轨 / 光绘（默认不对齐）</small></button>
+                    <button class="compose-mode" data-smode="minimum"><i class="ph ph-moon"></i><span data-i18n="composeStackModeMinimum">最小值</span><small data-i18n="composeStackModeMinimumDesc">去除亮部瞬态 / 暗场</small></button>
+                  </div>
+                </section>
+                <section class="compose-step">
+                  <div class="compose-step-head"><span class="compose-step-num">3</span><span data-i18n="composeStep3">合成参数</span></div>
+                  <div class="compose-params">
+                    <label class="compose-check"><input type="checkbox" id="compose-stack-align" checked> <span data-i18n="composeAlign">自动对齐（手持晃动校正）</span></label>
+                    <label class="compose-check"><input type="checkbox" id="compose-stack-norm"> <span data-i18n="composeStackNorm">曝光归一（帧间曝光不一致时按参考帧亮度归一）</span></label>
+                    <div class="compose-dest-row"><span data-i18n="composeDest">输出文件夹</span>
+                      <input type="text" id="compose-stack-dest" class="compose-input" readonly data-i18n-placeholder="composeDestPlaceholder" placeholder="默认：与素材同目录">
+                      <button id="compose-stack-dest-pick" class="btn btn-outline btn-sm" data-i18n="composeDestPick">选择…</button>
+                      <button id="compose-stack-dest-clear" class="btn btn-ghost btn-sm" data-i18n="composeDestDefault">默认</button>
+                    </div>
+                    <div class="compose-note"><i class="ph ph-info"></i> <span data-i18n="composeStackOutputNote">RAW 16-bit 线性输入 → 16-bit TIFF + JPEG 预览；文件名 &lt;原名&gt;_stack，冲突自动编号，绝不覆盖已有文件。最大值（星轨）默认不对齐。</span></div>
+                  </div>
+                </section>
+                <section class="compose-step">
+                  <div class="compose-step-head"><span class="compose-step-num">4</span><span data-i18n="composeStep4">预览与合成</span>
+                    <span style="flex:1"></span>
+                    <button id="compose-stack-preview-btn" class="btn btn-outline btn-sm"><i class="ph ph-eye"></i> <span data-i18n="composePreview">预览</span></button>
+                    <button id="compose-stack-start" class="btn btn-primary btn-sm" disabled><i class="ph ph-play"></i> <span data-i18n="composeStart">开始合成</span></button>
+                    <button id="compose-stack-cancel" class="btn btn-outline btn-sm hidden"><i class="ph ph-x"></i> <span data-i18n="composeCancel">取消</span></button>
+                  </div>
+                  <div class="compose-preview-wrap">
+                    <div id="compose-stack-preview-empty" class="compose-preview-empty"><i class="ph ph-image"></i><span data-i18n="composeStackPreviewEmpty">点击「预览」查看堆栈效果（低分辨率，不写文件）</span></div>
+                    <img id="compose-stack-preview-img" class="compose-preview-img hidden" alt="">
+                    <div id="compose-stack-preview-info" class="compose-preview-info"></div>
+                  </div>
+                  <div id="compose-stack-progress" class="compose-progress hidden">
+                    <div class="progress-bar"><div id="compose-stack-progress-fill" class="progress-fill" style="width:0%"></div></div>
+                    <span id="compose-stack-progress-text" class="compose-progress-text"></span>
+                  </div>
+                  <div id="compose-stack-results" class="compose-results"></div>
+                </section>
+              </div>
+            </div>
+            <div id="compose-pano-panel" class="compose-panel hidden">
+              <div class="compose-placeholder"><i class="ph ph-panorama"></i>
+                <div class="compose-placeholder-title" data-i18n="composePanoTitle">全景拼接</div>
+                <div class="compose-placeholder-desc" data-i18n="composePanoSoon">目前可在「修图」页勾选 2–15 张有重叠的照片后点击「全景拼接」完成；全景工作流将在后续版本并入本页。</div>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -1402,11 +1637,26 @@
               <button id="bex-add-workbench" class="btn btn-outline btn-sm" data-i18n-title="bexAddWorkbenchTip" title="优先加入工作台勾选的照片；没有勾选时加入全部">
                 <i class="ph ph-stack"></i> <span data-i18n="bexAddWorkbench">加入工作台照片</span>
               </button>
+              <button id="bex-add-marked" class="btn btn-outline btn-sm" data-i18n-title="bexAddMarkedTip" title="把修图页/编辑器里标记导出的照片加入列表">
+                <i class="ph ph-flag"></i> <span data-i18n="bexAddMarked">加入已标记照片</span>
+              </button>
               <button id="bex-pick-files" class="btn btn-outline btn-sm"><i class="ph ph-images"></i> <span data-i18n="bexPickFiles">选择照片</span></button>
               <button id="bex-pick-folder" class="btn btn-outline btn-sm"><i class="ph ph-folder-plus"></i> <span data-i18n="bexPickFolder">选择文件夹</span></button>
               <button id="bex-clear" class="btn btn-ghost btn-sm"><i class="ph ph-trash"></i> <span data-i18n="bexClear">清空列表</span></button>
               <span style="flex:1"></span>
               <button id="bex-open" class="btn btn-primary btn-sm" disabled><i class="ph ph-export"></i> <span data-i18n="bexExport">导出设置…</span></button>
+            </div>
+            <div class="bex-filters">
+              <span class="bex-filter-label" data-i18n="bexFilterLabel">加入时筛选：</span>
+              <label class="cat-check"><input type="checkbox" id="bex-only-marked"> <span data-i18n="bexOnlyMarked">仅已标记</span></label>
+              <label class="bex-filter-star"><span data-i18n="bexMinStar">最低星级</span>
+                <select id="bex-min-star" class="pe-select" style="width:auto;font-size:11px">
+                  <option value="0" data-i18n="bexStarAll">全部</option>
+                  <option value="1">★ 1+</option><option value="2">★ 2+</option>
+                  <option value="3">★ 3+</option><option value="4">★ 4+</option><option value="5">★ 5</option>
+                </select>
+              </label>
+              <span id="bex-marked-count" class="badge"></span>
             </div>
             <div id="bex-empty" class="pep-empty" style="padding:30px 10px">
               <i class="ph ph-images-square" style="font-size:40px;color:var(--text3)"></i>
@@ -2040,7 +2290,7 @@
             <div class="setting-row">
               <div><div class="setting-label" data-i18n="startPage">启动页面</div><div class="setting-desc" data-i18n="startPageDesc">软件启动后默认显示的页面</div></div>
               <select id="setting-start-page" style="width:140px">
-                <option value="dashboard" data-i18n="dashHome">首页</option><option value="copy-card" data-i18n="dashCopy">拷卡</option><option value="photo-select" data-i18n="dashAIScore">AI选片</option><option value="catalog" data-i18n="navCatalog">目录</option><option value="file-browser" data-i18n="dashFiles">文件</option><option value="agent" data-i18n="dashAgent">AI助手</option><option value="cloud" data-i18n="dashCloud">云端</option>
+                <option value="dashboard" data-i18n="dashHome">首页</option><option value="catalog" data-i18n="navCatalog">素材库</option><option value="photo-edit" data-i18n="navRetouch">修图</option><option value="batch-export" data-i18n="navBatchExport">批量导出</option><option value="copy-card" data-i18n="dashCopy">拷卡</option><option value="photo-select" data-i18n="dashAIScore">AI选片</option><option value="cloud" data-i18n="dashCloud">云端</option><option value="agent" data-i18n="dashAgent">AI助手</option>
               </select>
             </div>
             <div class="setting-row">
@@ -2310,6 +2560,21 @@
       </div>
     </div>
 
+    <!-- ── Batch Fields Modal (复制字段选择) ── -->
+    <div id="batch-fields-modal" class="modal-overlay hidden">
+      <div class="modal-box" style="max-width:460px">
+        <div class="modal-title" id="bf-title">选择要复制的字段</div>
+        <div class="modal-message" id="bf-desc"></div>
+        <div id="bf-groups" class="bf-groups"></div>
+        <div id="bf-warn" class="bf-warn hidden"></div>
+        <div class="modal-buttons">
+          <button id="bf-cancel" class="btn btn-outline">取消</button>
+          <button id="bf-ok" class="btn btn-primary">应用</button>
+        </div>
+        <button id="bf-close" class="btn btn-ghost btn-sm" style="position:absolute;top:8px;right:8px" data-i18n-title="close" title="关闭"><i class="ph ph-x"></i></button>
+      </div>
+    </div>
+
     <!-- ── Modal ── -->
     <div id="input-modal" class="modal-overlay hidden">
       <div class="modal-box">
@@ -2538,12 +2803,14 @@
   <script src="js/components.js"></script>
   <script src="js/copy-card.js"></script>
   <script src="js/workbench.js"></script>
+  <script src="js/batch-fields.js"></script>
   <script src="js/photo-select.js"></script>
   <script src="js/photo-dedup.js"></script>
   <script src="js/photo-tag.js"></script>
   <script src="js/photo-edit.js"></script>
   <script src="js/photo-edit-page.js"></script>
   <script src="js/batch-export.js"></script>
+  <script src="js/compose.js"></script>
   <script src="js/command-palette.js"></script>
   <script src="js/slideshow.js"></script>
   <script src="js/file-browser.js"></script>

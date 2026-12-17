@@ -18,27 +18,44 @@ def test_registry():
     import service
     import command_registry
     import photo_editor
+    import hdr_merge       # 0.12.0：服务启动时由 service.py 加载
+    import stack_merge
+    import perspective_fix
 
     photo_editor.register_handlers()
+    hdr_merge.register_handlers()
+    stack_merge.register_handlers()
+    perspective_fix.register_handlers()
 
-    # 10 条命令全部挂到 IPC（9 editor + 1 system registry_list）
-    for cmd in ["get_edits", "apply_edits", "save_edits", "reset_edits",
+    required = ["get_edits", "apply_edits", "save_edits", "reset_edits",
                 "batch_apply_edits", "batch_export_edited", "auto_enhance",
-                "auto_tone_editor", "get_image_info", "registry_list"]:
+                "auto_tone_editor", "get_image_info", "registry_list"]
+    for cmd in required:
         assert cmd in service._handlers, f"IPC 缺 {cmd}"
 
+    # 0.12.0: 命令表随版本持续增长，不再硬编码 10 条；校验结构/覆盖而非固定数量
     desc = command_registry.describe()
-    assert len(desc) == 10, len(desc)
+    assert len(desc) >= 10, len(desc)
+    names = {d["name"] for d in desc}
+    for cmd in required:
+        assert cmd in names, f"注册表缺 {cmd}"
     editors = [d for d in desc if d["category"] == "editor"]
-    assert len(editors) == 9
-    agent_tools = sorted(d["name"] for d in desc if d["agent_tool"])
-    assert agent_tools == ["apply_edits", "auto_tone_editor", "get_edits",
-                           "get_image_info", "save_edits"], agent_tools
+    assert len(editors) >= 9, len(editors)
+    agent_tools = {d["name"] for d in desc if d["agent_tool"]}
+    for cmd in ("apply_edits", "auto_tone_editor", "get_edits",
+                "get_image_info", "save_edits"):
+        assert cmd in agent_tools, f"agent_tool 缺 {cmd}"
     assert all(d["params_schema"].get("type") == "object" for d in desc)
+    # 0.12.0 新命令必须登记（防漏注册）
+    for cmd in ("detect_bracket_groups", "merge_hdr_preview", "merge_hdr_batch",
+                "stack_photos", "stack_preview", "perspective_metrics",
+                "perspective_auto"):
+        assert cmd in names, f"0.12.0 命令未登记: {cmd}"
 
     r = command_registry.handle_registry_list({"category": "editor"})
-    assert r["ok"] and r["count"] == 9
-    print(f"[ok] registry: {len(desc)} commands, agent tools = {agent_tools}")
+    assert r["ok"] and r["count"] == len(editors), (r.get("count"), len(editors))
+    print(f"[ok] registry: {len(desc)} commands, editor={len(editors)}, "
+          f"agent tools={len(agent_tools)}")
 
 
 def test_curves_pipeline():

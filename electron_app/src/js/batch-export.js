@@ -272,11 +272,23 @@ const BatchExport = {
     if (!$('page-batch-export')) return;
     this._pageBound = true;
     $('bex-add-workbench').addEventListener('click', () => this.addWorkbench());
+    const addMarked = $('bex-add-marked');
+    if (addMarked) addMarked.addEventListener('click', () => this.addMarked());
     $('bex-pick-files').addEventListener('click', () => this.pickFiles());
     $('bex-pick-folder').addEventListener('click', () => this.pickFolder());
     $('bex-clear').addEventListener('click', () => this.clear());
     $('bex-open').addEventListener('click', () => this.open());
     $('bex-list').addEventListener('click', (e) => {
+      const markBtn = e.target.closest('.bex-mark');
+      if (markBtn) {
+        const i = parseInt(markBtn.dataset.i, 10);
+        const p = this.paths[i];
+        if (p && typeof Workbench !== 'undefined') {
+          Workbench.toggleExportMark(p);
+          this.renderPage();
+        }
+        return;
+      }
       const btn = e.target.closest('.bex-remove');
       if (!btn) return;
       const i = parseInt(btn.dataset.i, 10);
@@ -291,6 +303,12 @@ const BatchExport = {
     this._bind();
     this._bindPage();
     this.renderPage();
+  },
+
+  _filters() {
+    const only = !!(document.getElementById('bex-only-marked') || {}).checked;
+    const minStar = parseInt((document.getElementById('bex-min-star') || {}).value, 10) || 0;
+    return { onlyMarked: only, minStar };
   },
 
   _norm(p) { return String(p).replace(/\\/g, '/').toLowerCase(); },
@@ -315,8 +333,39 @@ const BatchExport = {
     if (typeof Workbench === 'undefined') return;
     const selected = Workbench.getSelected ? Workbench.getSelected() : [];
     const list = selected.length ? selected : (Workbench.getPhotos ? Workbench.getPhotos() : []);
-    const paths = (list || []).map(f => f.path || f).filter(Boolean);
+    let paths = (list || []).map(f => f.path || f).filter(Boolean);
     if (!paths.length) { App.toast(t('bexWorkbenchEmpty'), 'warning'); return; }
+    const f = this._filters();
+    if (f.onlyMarked || f.minStar) {
+      const before = paths.length;
+      paths = paths.filter(p => {
+        if (f.onlyMarked && !Workbench.isExportMarked(p)) return false;
+        if (f.minStar && (Workbench.getRating(p) || 0) < f.minStar) return false;
+        return true;
+      });
+      if (!paths.length) {
+        App.toast(t('bexFilterEmpty', { n: before }), 'info');
+        return;
+      }
+    }
+    const added = this._addPaths(paths);
+    App.toast(added ? t('bexAdded', { count: added }) : t('bexNoNew'), added ? 'success' : 'info');
+  },
+
+  addMarked() {
+    if (typeof Workbench === 'undefined' || !Workbench.getExportMarked) {
+      App.toast(t('bexNoMarked'), 'info');
+      return;
+    }
+    let paths = Workbench.getExportMarked();
+    const f = this._filters();
+    if (f.minStar) {
+      paths = paths.filter(p => (Workbench.getRating(p) || 0) >= f.minStar);
+    }
+    if (!paths.length) {
+      App.toast(t('bexNoMarked'), 'info');
+      return;
+    }
     const added = this._addPaths(paths);
     App.toast(added ? t('bexAdded', { count: added }) : t('bexNoNew'), added ? 'success' : 'info');
   },
@@ -362,18 +411,29 @@ const BatchExport = {
     const open = $('bex-open');
     if (count) count.textContent = String(this.paths.length);
     if (open) open.disabled = this.paths.length === 0;
+    const markedCount = $('bex-marked-count');
+    if (markedCount && typeof Workbench !== 'undefined' && Workbench.getExportMarked) {
+      const n = Workbench.getExportMarked().length;
+      markedCount.textContent = t('bexMarkedCount', { n });
+      markedCount.classList.toggle('hidden', n === 0);
+    }
     $('bex-empty')?.classList.toggle('hidden', this.paths.length > 0);
     list.classList.toggle('hidden', this.paths.length === 0);
     list.innerHTML = this.paths.map((p, i) => {
       const name = String(p).split(/[\\/]/).pop() || p;
       const ext = (name.split('.').pop() || '').toLowerCase();
       const icon = this._RAW_EXTS.has(ext) ? 'ph-film-strip' : 'ph-image';
+      const wb = typeof Workbench !== 'undefined';
+      const rating = wb ? Workbench.getRating(p) : 0;
+      const marked = wb && Workbench.isExportMarked && Workbench.isExportMarked(p);
+      const starTxt = rating ? `<span class="bex-star" title="${this._esc(t('bexMinStar'))}">★${rating}</span>` : '';
       return `<div class="bex-item" title="${this._esc(p)}">
         <span class="bex-icon"><i class="ph ${icon}"></i></span>
         <span class="bex-main">
-          <span class="bex-name">${this._esc(name)}</span>
+          <span class="bex-name">${this._esc(name)} ${starTxt}</span>
           <span class="bex-path">${this._esc(p)}</span>
         </span>
+        <button type="button" class="bex-mark${marked ? ' on' : ''}" data-i="${i}" title="${this._esc(t('peExportMarkTip'))}"><i class="ph ph-flag"></i></button>
         <button type="button" class="bex-remove" data-i="${i}" title="${this._esc(t('bexRemove'))}"><i class="ph ph-x"></i></button>
       </div>`;
     }).join('');

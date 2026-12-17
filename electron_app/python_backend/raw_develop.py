@@ -385,6 +385,132 @@ def develop_raw(path, dev=None, max_side=None, cancel_check=None):
     return img, meta
 
 
+# ── 0.12.0：线性合成输入（HDR 包围 / RAW 堆栈共享）──────────────────────
+
+def srgb_to_linear(x):
+    """sRGB 显示编码 0..1 → 线性光 0..1（float32，逐元素）。"""
+    c = np.asarray(x, dtype=np.float32)
+    lo = c / np.float32(12.92)
+    hi = np.power((np.maximum(c, 0.0) + np.float32(0.055)) / np.float32(1.055),
+                  np.float32(2.4))
+    return np.where(c <= np.float32(0.04045), lo, hi).astype(np.float32)
+
+
+def linear_to_srgb(x):
+    """线性光 0..1 → sRGB 显示编码 0..1（raw_develop._gamma_encode 公共版）。"""
+    c = np.clip(np.asarray(x, dtype=np.float32), 0.0, None)
+    return _gamma_encode(c)
+
+
+def decode_linear(path, cancel_check=None, half_size=False):
+    """RAW → 16-bit 线性 RGB（camera WB、no_auto_bright、按 EXIF 方向转正）。
+
+    与 develop_raw 的区别：不做基线曝光(18% 灰)/EV/软肩部/伽马编码，
+    保留各帧真实线性曝光关系，供 HDR 包围合成与 RAW 堆栈消费。
+    返回 (uint16 HxWx3 数组, meta)；失败 → (None, 错误字符串)。
+    """
+    if not _RAWPY_AVAILABLE:
+        return None, "rawpy not available"
+    if not is_raw(path):
+        return None, "not a raw file"
+    try:
+        info = _raw_info(path)
+        if not info:
+            return None, "raw decode probe failed"
+        fw, fh, ori = info
+        with rawpy.imread(path) as raw:
+            kwargs = dict(
+                half_size=bool(half_size),
+                no_auto_bright=True,
+                output_bps=16,
+                gamma=(1, 1),
+                output_color=rawpy.ColorSpace.sRGB,
+                use_camera_wb=True,
+                use_auto_wb=False,
+            )
+            try:
+                kwargs["highlight_mode"] = rawpy.HighlightMode.Clip
+            except Exception:
+                pass
+            arr = np.asarray(raw.postprocess(**kwargs))
+        if cancel_check is not None and cancel_check():
+            raise RuntimeError("cancelled")
+        if arr.ndim != 3 or arr.shape[2] < 3:
+            return None, f"unexpected linear shape {arr.shape}"
+        arr = arr[..., :3]
+        if arr.dtype != np.uint16:
+            arr = np.clip(arr, 0, 65535).astype(np.uint16)
+        arr = _orient_array(arr, ori)
+        h, w = arr.shape[:2]
+        meta = {"width": w, "height": h, "raw": True,
+                "orientation": int(ori or 1), "full_width": fw, "full_height": fh}
+        return np.ascontiguousarray(arr), meta
+    except RuntimeError as e:
+        if str(e) == "cancelled":
+            return None, "cancelled"
+        return None, str(e)
+    except Exception as e:
+        return None, f"{type(e).__name__}: {e}"
+
+
+def _pil_load_rgb(path):
+    """读取非 RAW 图为 (PIL RGB 已转正, exif_bytes)。16-bit TIFF 走 tifffile 回退。"""
+    from PIL import ImageOps
+    try:
+        img = Image.open(path)
+        img.load()
+        exif = b""
+        try:
+            exif = img.info.get("exif") or b""
+        except Exception:
+            pass
+        img = ImageOps.exif_transpose(img)
+        if img.mode != "RGB":
+            img = img.convert("RGB")
+        return img, exif
+    except Exception:
+        # Pillow 不能可靠读 RGB 16-bit TIFF；用 tifffile 读成 8-bit 供合成输入
+        import tifffile
+        arr = tifffile.imread(path)
+        if arr.ndim == 3 and arr.shape[2] >= 3:
+            a = arr[..., :3]
+            if a.dtype == np.uint16:
+                a = (a.astype(np.float32) / 257.0).clip(0, 255).astype(np.uint8)
+            else:
+                a = np.clip(a, 0, 255).astype(np.uint8)
+            return Image.fromarray(a, "RGB"), b""
+        raise
+
+
+def load_linear(path, cancel_check=None):
+    """任意支持图片 → 16-bit 线性 RGB（RAW 原生线性；JPEG/PNG/TIFF 反 sRGB）。
+
+    返回 (uint16 HxWx3 数组, meta)。meta: width/height/raw/exif。
+    失败 → (None, 错误字符串)。
+    """
+    ext = os.path.splitext(str(path))[1].lower()
+    if _RAWPY_AVAILABLE and ext in RAW_EXTS:
+        arr, meta = decode_linear(path, cancel_check=cancel_check)
+        if arr is not None:
+            return arr, meta
+        if meta == "cancelled":
+            return None, meta
+        # RAW 解码失败不静默用内嵌预览冒充线性数据——合成必须真实 RAW 数据
+        return None, f"RAW 线性解码失败: {meta}"
+    if cancel_check is not None and cancel_check():
+        return None, "cancelled"
+    try:
+        img, exif = _pil_load_rgb(path)
+        arr8 = np.asarray(img, dtype=np.uint8)
+        lin = srgb_to_linear(arr8.astype(np.float32) / 255.0)
+        arr16 = np.clip(np.rint(lin * 65535.0), 0, 65535).astype(np.uint16)
+        h, w = arr8.shape[:2]
+        meta = {"width": w, "height": h, "raw": False, "exif": exif}
+        return np.ascontiguousarray(arr16), meta
+    except Exception as e:
+        return None, f"{type(e).__name__}: {e}"
+
+
 def develop_raw_16bit(path, dev=None, cancel_check=None):
     """RAW → 开发（无 max_side）→ (8bit PIL 显示视图, uint16 数组)。
 

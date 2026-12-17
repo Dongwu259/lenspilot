@@ -29,13 +29,28 @@ def _load_edit_base(path, edits=None, max_side=None):
         img, meta = raw_develop.develop_raw(path, (edits or {}).get("develop"),
                                             max_side=max_side)
         if img is not None:
+            _attach_focal(img, path)
             if isinstance(meta, dict) and meta.get("width"):
                 return img, int(meta["width"]), int(meta["height"])
             return img, img.size[0], img.size[1]
     img = _load_image_rgb(path)
     if img is None:
         return None, 0, 0
+    _attach_focal(img, path)
     return img, img.size[0], img.size[1]
+
+
+def _attach_focal(img, path):
+    """把 EXIF 焦距挂到 image.info（透视校准的 K 内参用；缺失回退 28mm）。"""
+    try:
+        from perspective_fix import read_focal_mm
+        f = read_focal_mm(path)
+        if f and hasattr(img, "info"):
+            if not isinstance(getattr(img, "info", None), dict):
+                img.info = {}
+            img.info["lp_focal_mm"] = f
+    except Exception:
+        pass
 
 
 # ── Sidecar path helpers ──
@@ -68,6 +83,9 @@ DEFAULT_EDITS = {
     "flip_v": False,
     "crop": None,        # [x, y, w, h] or None
     "rotate_deg": 0.0,   # 任意角旋转(水平校正) -45..+45 度,正 = 顺时针;0 = 关(expand 画布+黑边,配合裁剪)
+    "perspective": None, # 透视校准（0.12.0，perspective_fix.py）:
+    # {"vertical": -100..100, "horizontal": -100..100, "scale": 0.5..2.0,
+    #  "auto_crop": true}；None = 关（老 sidecar 行为不变）
     # ── PhotoS 增强（惰性委托，缺失/失败静默跳过，不影响原有编辑） ──
     "wb_temp": 0,        # 白平衡色温 Kelvin；0 = 关
     "wb_reference": "",  # 灰卡参考图路径；空 = 关（与 wb_temp 同时给时参考图优先）
@@ -89,7 +107,9 @@ DEFAULT_EDITS = {
     "dehaze": 0.0,       # 去雾 -1..1（负 = 加雾）；0 = 关
     "vibrance": 0.0,     # 自然饱和度 -1..1；0 = 关
     "hsl": None,         # HSL 分色 {"red": [dh,ds,dl], ... 8 色域}；None = 关
-    "color_grading": None,  # 三向分级 {"shadows"/"midtones"/"highlights": [hue,sat,lum?]}；None = 关
+    "color_grading": None,  # 三向分级 {"shadows"/"midtones"/"highlights": [hue,sat,lum?]}；None = 关（旧路径保留）
+    "color_wheels": None,   # 四色轮（0.12.0，photo_s/color_wheels.py）:
+    # {"shadows"/"midtones"/"highlights"/"offset": [hue, sat, lum]}；None = 关
     "vignette": None,    # 暗角 [amount, midpoint, feather]；None = 关
     "grain": None,       # 胶片颗粒 [amount, size]；None = 关
     "masks": None,       # 局部调整蒙版（P1-3，见 local_masks.py）；None = 关
@@ -167,6 +187,22 @@ def _apply_geometry(pil_img, edits, cancel_check=None):
         try:
             from photo_s.adjust import apply_rotate
             img = apply_rotate(img, float(rdeg))
+        except Exception:
+            pass
+    _check_cancel(cancel_check)
+
+    # ── 透视校准（0.12.0）：rotate_deg 之后、crop 之前；自动裁边会改变输出尺寸 ──
+    persp = edits.get("perspective")
+    if isinstance(persp, dict):
+        try:
+            from perspective_fix import apply_perspective, is_perspective_active
+            if is_perspective_active(persp):
+                focal = None
+                try:
+                    focal = pil_img.info.get("lp_focal_mm")
+                except Exception:
+                    focal = None
+                img = apply_perspective(img, persp, focal_mm=focal)
         except Exception:
             pass
     _check_cancel(cancel_check)
@@ -398,6 +434,15 @@ def _apply_pixel(pil_img, edits, cancel_check=None):
                 highlights=cg.get("highlights"))
     except Exception:
         pass
+
+    # 四色轮（0.12.0）：在旧三向分级之后应用；旧数据无此键行为不变
+    try:
+        cw = edits.get("color_wheels")
+        if cw and isinstance(cw, dict):
+            from photo_s.color_wheels import apply_color_wheels
+            img = apply_color_wheels(img, cw)
+    except Exception:
+        pass
     _check_cancel(cancel_check)
 
     try:
@@ -563,10 +608,15 @@ def _pv_file_fingerprint(path):
 
 def _pv_geom_key(full_edits):
     crop = full_edits.get("crop")
+    try:
+        persp = json.dumps(full_edits.get("perspective"), sort_keys=True, default=str)
+    except Exception:
+        persp = str(full_edits.get("perspective"))
     return (full_edits.get("rotation", 0), bool(full_edits.get("flip_h")),
             bool(full_edits.get("flip_v")),
             tuple(int(c) for c in crop) if crop else None,
-            round(float(full_edits.get("rotate_deg", 0) or 0), 2))
+            round(float(full_edits.get("rotate_deg", 0) or 0), 2),
+            persp)
 
 def _apply_edits_preview(path, edits, max_side=800):
     """预览路径（P1-2 分级缓存）：解码层 → 几何层 → 像素段。
@@ -687,7 +737,8 @@ def _apply_edits_preview(path, edits, max_side=800):
 # (masks/curves use 0-1 relative coordinates) so a 19-preset wall stays fast.
 _PRESET_THUMB_CACHE = {}
 _PRESET_THUMB_CACHE_MAX = 4
-_PRESET_GEOMETRY_KEYS = ("rotation", "flip_h", "flip_v", "crop", "rotate_deg")
+_PRESET_GEOMETRY_KEYS = ("rotation", "flip_h", "flip_v", "crop", "rotate_deg",
+                         "perspective")
 
 
 def render_preset_thumbnails(path, base_edits, presets, max_side=180):

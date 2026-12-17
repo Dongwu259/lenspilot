@@ -15,6 +15,7 @@ const PRESET = {
   curves: { rgb: [[0, 20], [128, 150], [255, 255]] },
   hsl: { blue: [10, 0.2, -0.05] },
   color_grading: { shadows: [210, 0.2, -0.04] },
+  color_wheels: { shadows: [210, 0.2, -0.04], offset: [30, 0.1, 0.1] },
   masks: [{ id: 1, type: 'sky', invert: false, amount: 1.0, params: {},
             adjustments: { dehaze: 0.3, saturation: 0.12 } }],
 };
@@ -38,6 +39,9 @@ assert(approx(s50.curves.rgb[1][1], 139));            // 128 + 22*0.5 = 139
 assert(s50.curves.rgb[0][0] === 0 && s50.curves.rgb[2][0] === 255);
 assert(approx(s50.hsl.blue[1], 0.1) && s50.hsl.blue[0] === 5);
 assert(approx(s50.color_grading.shadows[1], 0.1) && s50.color_grading.shadows[0] === 210);
+assert(approx(s50.color_wheels.shadows[1], 0.1) && approx(s50.color_wheels.shadows[2], -0.02)
+  && s50.color_wheels.shadows[0] === 210);
+assert(approx(s50.color_wheels.offset[1], 0.05) && approx(s50.color_wheels.offset[2], 0.05));
 assert(s50.masks.length === 1 && s50.masks[0].type === 'sky' && s50.masks[0].params);
 assert(approx(s50.masks[0].adjustments.dehaze, 0.15));
 
@@ -53,6 +57,7 @@ assert(Object.keys(s0).length === 0, JSON.stringify(s0));
 // 200%：偏移加倍，仍在对角线同侧（单调性保持）
 const s200 = PhotoEdit._scalePresetEdits(PRESET, 2.0);
 assert(approx(s200.exposure, 0.8));
+assert(approx(s200.color_wheels.shadows[1], 0.4) && approx(s200.color_wheels.offset[2], 0.2));
 const xs200 = s200.curves.rgb.map(p => p[0]);
 assert(xs200.every((x, i) => i === 0 || x > xs200[i - 1]));
 

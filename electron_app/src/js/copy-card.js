@@ -51,6 +51,10 @@ const CopyCard = {
       }
     });
 
+    // 0.12.0：拷卡文件夹直接进入修图（不经过 AI 选片）
+    const btnToEdit = document.getElementById('btn-cc-to-edit');
+    if (btnToEdit) btnToEdit.addEventListener('click', () => this.openRetouchFolder());
+
     // Folder name preview — sync to settings
     document.getElementById('copy-folder-name').addEventListener('input', () => {
       this.updateFolderPreview();
@@ -138,6 +142,26 @@ const CopyCard = {
 
     this.loadWatchConfig();
     this.updateFolderPreview();
+  },
+
+  // ── 拷卡文件夹直接进入修图（0.12.0，绕过 AI 选片） ──
+
+  async openRetouchFolder() {
+    let folder = '';
+    try { folder = localStorage.getItem('last_copy_dest') || ''; } catch (_) {}
+    if (!folder) folder = (document.getElementById('copy-target-path').value || '').trim();
+    if (!folder) {
+      try { folder = await window.api.selectFolder(); } catch (_) { folder = null; }
+      if (!folder) return;
+      document.getElementById('copy-target-path').value = folder;
+      App.saveConfig({ copy_target_path: folder });
+    }
+    if (typeof PhotoEditPage === 'undefined' || !PhotoEditPage.relayFromFolder) {
+      App.toast(t('ccToRetouchUnavailable'), 'warning');
+      return;
+    }
+    const ok = await PhotoEditPage.relayFromFolder(folder);
+    if (ok) App.setPage('photo-edit');
   },
 
   // ── Preset Management ──

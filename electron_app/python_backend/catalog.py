@@ -88,7 +88,7 @@ def _progress(root_id, phase, done, total, added=0, updated=0, skipped=0,
 
 
 def _scan_root(root_id, root_path, seed_ratings=None):
-    """增量扫描一个 root。返回计数字典；取消时不做离线标记。"""
+    """增量扫描一个 root（同步全量，EXIF/XMP 全部读完才返回）。返回计数字典；取消时不做离线标记。"""
     _cancel.clear()
     files = _list_images(root_path)
     total = len(files)
@@ -171,6 +171,194 @@ def _scan_root(root_id, root_path, seed_ratings=None):
     return result
 
 
+def _fast_list_rows(root_path, files, existing):
+    """快速列表阶段：只做 os.walk + stat，新文件写最小行（mtime=0 标记待补全）。
+
+    返回 (new_rows, pending, seen, skipped, failed, added)。
+    pending 里是 (path, is_new)：新文件 + 已存在但 size/mtime 变化的文件，
+    交给后台线程补 EXIF/XMP。
+    """
+    seen = set()
+    new_rows = []
+    pending = []
+    skipped = 0
+    failed = 0
+    added = 0
+    for path in files:
+        try:
+            st = os.stat(path)
+        except OSError:
+            failed += 1
+            continue
+        key = os.path.normcase(path)
+        seen.add(key)
+        prev = existing.get(key)
+        if prev and int(prev["size"]) == int(st.st_size) \
+                and int(prev["mtime"]) == int(st.st_mtime) and prev["online"]:
+            skipped += 1
+            continue
+        is_new = prev is None
+        if is_new:
+            added += 1
+            ext = os.path.splitext(path)[1].lower()
+            new_rows.append({
+                "path": db.norm_path(path),
+                "name": os.path.basename(path),
+                "rel_dir": _rel_dir(root_path, path),
+                "ext": ext,
+                "size": int(st.st_size),
+                # mtime=0：后台补全 / 取消后再次重扫时仍会被视为待补全
+                "mtime": 0,
+                "is_raw": ext in RAW_EXTS,
+                "width": None, "height": None,
+                "_new": True,
+            })
+        pending.append((path, is_new))
+    return new_rows, pending, seen, skipped, failed, added
+
+
+def _enrich_root(root_id, root_path, pending, existing, seen, seed_ratings,
+                 total, added, skipped, failed):
+    """后台补全阶段（0.12.0 快捷导入）：读 EXIF/XMP 并更新行，完成后收尾。
+
+    调用方已持有 _import_lock，本函数负责释放。
+    """
+    updated = 0
+    canceled = False
+    rows = []
+    xmp_cache = {}
+    offline = 0
+    try:
+        total_pending = len(pending)
+        _progress(root_id, "enrich", 0, total_pending, added=added, updated=0,
+                  skipped=skipped, path=root_path)
+        for i, (path, is_new) in enumerate(pending, 1):
+            if _cancel.is_set():
+                canceled = True
+                break
+            try:
+                st = os.stat(path)
+            except OSError:
+                failed += 1
+                continue
+            meta = catalog_meta.read_metadata(path)
+            ext = os.path.splitext(path)[1].lower()
+            row = {
+                "path": db.norm_path(path),
+                "name": os.path.basename(path),
+                "rel_dir": _rel_dir(root_path, path),
+                "ext": ext,
+                "size": int(st.st_size),
+                "mtime": int(st.st_mtime),
+                "is_raw": ext in RAW_EXTS,
+                "width": meta.get("width"), "height": meta.get("height"),
+                "camera": meta.get("camera"), "lens": meta.get("lens"),
+                "iso": meta.get("iso"), "aperture": meta.get("aperture"),
+                "shutter": meta.get("shutter"), "focal_length": meta.get("focal_length"),
+                "date_taken": meta.get("date_taken"), "date_src": meta.get("date_src"),
+                "_new": is_new,
+            }
+            if is_new:
+                seed = _xmp_seed(path, xmp_cache)
+                if seed:
+                    row.update(seed)
+                    row["_xmp_seeded"] = True
+            else:
+                updated += 1
+            rows.append(row)
+            if len(rows) >= 25:
+                db.photo_upsert_batch(root_id, rows)
+                rows = []
+            if i % 25 == 0 or i == total_pending:
+                _progress(root_id, "enrich", i, total_pending, added=added,
+                          updated=updated, skipped=skipped,
+                          path=os.path.basename(path))
+        if rows:
+            db.photo_upsert_batch(root_id, rows)
+
+        if not canceled:
+            missing = [v["id"] for k, v in existing.items() if k not in seen]
+            if missing:
+                db.photo_mark_offline(missing)
+                offline = len(missing)
+
+        db.root_update(root_id, last_scan_at=int(time.time()), online=True)
+        _apply_seed_ratings(root_path, seed_ratings)
+        result = {
+            "total": total, "added": added, "updated": updated,
+            "skipped": skipped, "offline": offline, "failed": failed,
+            "canceled": canceled,
+        }
+        _progress(root_id, "done", total, total, added=added, updated=updated,
+                  skipped=skipped, offline=offline, canceled=canceled)
+        send_event("catalog_import_done", {"root_id": root_id, **result})
+        send_log(f"[目录] 快捷导入 {root_path}: 新增 {added} / 更新 {updated} "
+                 f"/ 跳过 {skipped} / 离线 {offline}", "success")
+    except Exception as e:
+        send_log(f"[目录] 后台补全失败 {root_path}: {e}", "error")
+        try:
+            send_event("catalog_import_done", {
+                "root_id": root_id, "total": total, "added": added,
+                "updated": updated, "skipped": skipped, "offline": 0,
+                "failed": failed + 1, "canceled": False, "error": str(e),
+            })
+        except Exception:
+            pass
+    finally:
+        try:
+            _import_lock.release()
+        except RuntimeError:
+            pass
+
+
+def _fast_scan(root_id, root_path, seed_ratings=None):
+    """快捷导入：先快速列表并返回，EXIF/XMP 在后台线程补全。
+
+    有 pending 时在后台启动 _enrich_root 并**转移** _import_lock 的所有权
+    （调用方不要释放锁）；没有 pending 时同步收尾。
+    """
+    _cancel.clear()
+    files = _list_images(root_path)
+    total = len(files)
+    existing = db.photo_scan_state(root_id)
+    new_rows, pending, seen, skipped, failed, added = _fast_list_rows(
+        root_path, files, existing)
+    if new_rows:
+        for i in range(0, len(new_rows), 100):
+            db.photo_upsert_batch(root_id, new_rows[i:i + 100])
+    _progress(root_id, "list", total, total, added=added, skipped=skipped,
+              path=root_path)
+    if not pending:
+        offline = 0
+        missing = [v["id"] for k, v in existing.items() if k not in seen]
+        if missing:
+            db.photo_mark_offline(missing)
+            offline = len(missing)
+        db.root_update(root_id, last_scan_at=int(time.time()), online=True)
+        _apply_seed_ratings(root_path, seed_ratings)
+        result = {
+            "total": total, "added": added, "updated": 0, "skipped": skipped,
+            "offline": offline, "failed": failed, "canceled": False,
+            "enriching": False,
+        }
+        _progress(root_id, "done", total, total, added=added, updated=0,
+                  skipped=skipped, offline=offline)
+        # fast 同步分支不用事件收尾：调用方直接从命令返回值处理（避免与响应竞态）
+        return result
+
+    t = threading.Thread(
+        target=_enrich_root,
+        args=(root_id, root_path, pending, existing, seen, seed_ratings,
+              total, added, skipped, failed),
+        daemon=True, name=f"catalog-enrich-{root_id}")
+    t.start()
+    return {
+        "total": total, "added": added, "updated": 0, "skipped": skipped,
+        "offline": 0, "failed": failed, "canceled": False,
+        "enriching": True, "pending": len(pending),
+    }
+
+
 def _apply_seed_ratings(root_path, seed_ratings):
     """把前端 Workbench 里已有的个人星级灌进新目录（只填空值）。"""
     if not isinstance(seed_ratings, dict) or not seed_ratings:
@@ -251,40 +439,64 @@ def _sync_siblings(item):
 # ── 导入 / 重扫 / 重连 ──────────────────────────────────────────────────────
 
 @command("catalog_add_root", "catalog",
-         "[目录] 把一个文件夹加入照片目录并增量索引（递归，读 EXIF/XMP，不移动文件）。",
+         "[目录] 把一个文件夹加入照片目录并增量索引（递归，读 EXIF/XMP，不移动文件）。"
+         "fast=true 时先快速建最小行返回，EXIF/XMP 后台补全（快捷导入）。",
          params_schema={"type": "object", "properties": {
              "path": {"type": "string"},
              "seed_ratings": {"type": "object",
-                              "description": "可选 {path: 1..5}，前端 Workbench 已有星级"}},
+                              "description": "可选 {path: 1..5}，前端 Workbench 已有星级"},
+             "fast": {"type": "boolean",
+                      "description": "快速导入：先返回列表，元数据后台补全（默认 false）"}},
              "required": ["path"]})
 def handle_catalog_add_root(params):
     path = (params.get("path") or "").strip()
     if not path or not os.path.isdir(path):
         raise ValueError(f"文件夹不存在: {path}")
     path = db.norm_path(path)
+    fast = bool(params.get("fast"))
     other = db.root_overlap(path)
     if other:
-        if os.path.normcase(other["path"]) == os.path.normcase(path):
+        low = os.path.normcase(path)
+        olow = os.path.normcase(other["path"])
+        if olow == low:
             return handle_catalog_rescan_root({"root_id": other["id"],
-                                               "seed_ratings": params.get("seed_ratings")})
+                                               "seed_ratings": params.get("seed_ratings"),
+                                               "fast": fast})
+        sep = "\\" if "\\" in path else "/"
+        if fast and low.startswith(olow + sep):
+            # 快捷导入选了已有 root 的子文件夹：不报错，定位到该子文件夹
+            rel = path[len(other["path"]):].strip("\\/").replace("\\", "/")
+            return {"ok": True, "root_id": other["id"], "created": False,
+                    "path": other["path"], "nested": True, "folder": rel,
+                    "total": 0, "added": 0, "updated": 0, "skipped": 0,
+                    "offline": 0, "canceled": False, "enriching": False}
         raise ValueError(f"该文件夹与已有目录重叠: {other['path']}")
     if not _import_lock.acquire(blocking=False):
         raise ValueError("已有导入任务在运行，请稍候")
+    launched = False
     try:
         root_id, created = db.root_add(path)
-        result = _scan_root(root_id, path, params.get("seed_ratings"))
-        send_log(f"[目录] 导入 {path}: 新增 {result['added']} / 更新 {result['updated']} "
-                 f"/ 跳过 {result['skipped']} / 离线 {result['offline']}", "success")
+        if fast:
+            result = _fast_scan(root_id, path, params.get("seed_ratings"))
+            launched = bool(result.get("enriching"))
+        else:
+            result = _scan_root(root_id, path, params.get("seed_ratings"))
+        if not result.get("enriching"):
+            send_log(f"[目录] 导入 {path}: 新增 {result['added']} / 更新 {result['updated']} "
+                     f"/ 跳过 {result['skipped']} / 离线 {result['offline']}", "success")
         return {"ok": True, "root_id": root_id, "created": created,
                 "path": path, **result}
     finally:
-        _import_lock.release()
+        if not launched:
+            _import_lock.release()
 
 
 @command("catalog_rescan_root", "catalog",
-         "[目录] 增量重扫一个目录 root（mtime+size 未变的文件跳过；消失的标离线）。",
+         "[目录] 增量重扫一个目录 root（mtime+size 未变的文件跳过；消失的标离线）。"
+         "fast=true 时先列表返回，元数据后台补全。",
          params_schema={"type": "object", "properties": {
-             "root_id": {"type": "integer"}, "seed_ratings": {"type": "object"}},
+             "root_id": {"type": "integer"}, "seed_ratings": {"type": "object"},
+             "fast": {"type": "boolean"}},
              "required": ["root_id"]})
 def handle_catalog_rescan_root(params):
     root = _require_root(params.get("root_id"))
@@ -293,11 +505,17 @@ def handle_catalog_rescan_root(params):
         raise ValueError(f"目录路径不存在: {root['path']}")
     if not _import_lock.acquire(blocking=False):
         raise ValueError("已有导入任务在运行，请稍候")
+    launched = False
     try:
-        result = _scan_root(root["id"], root["path"], params.get("seed_ratings"))
+        if params.get("fast"):
+            result = _fast_scan(root["id"], root["path"], params.get("seed_ratings"))
+            launched = bool(result.get("enriching"))
+        else:
+            result = _scan_root(root["id"], root["path"], params.get("seed_ratings"))
         return {"ok": True, "root_id": root["id"], "path": root["path"], **result}
     finally:
-        _import_lock.release()
+        if not launched:
+            _import_lock.release()
 
 
 @command("catalog_cancel_import", "catalog",
@@ -666,18 +884,32 @@ def handle_catalog_stats(params):
 # ── 元数据 ─────────────────────────────────────────────────────────────────
 
 @command("catalog_set_meta", "catalog",
-         "[目录] 批量设置个人星级/色标/旗标/关键词，并合并写回 XMP（保留 crs:）。",
+         "[目录] 批量设置个人星级/色标/旗标/关键词，并合并写回 XMP（保留 crs:）。"
+         "也可用 paths 按路径定位（修图页星级同步回目录用）。",
          params_schema={"type": "object", "properties": {
              "photo_ids": {"type": "array", "items": {"type": "integer"}},
+             "paths": {"type": "array", "items": {"type": "string"},
+                       "description": "按照片路径定位（不在目录中的路径忽略）"},
              "rating": {"type": "integer"}, "label": {"type": "string"},
              "flag": {"type": "integer"},
              "keywords": {"type": "array", "items": {"type": "string"}},
              "keywords_add": {"type": "array", "items": {"type": "string"}},
              "keywords_remove": {"type": "array", "items": {"type": "string"}}},
-             "required": ["photo_ids"]})
+             "required": []})
 def handle_catalog_set_meta(params):
     ids = _id_list(params)
     if not ids:
+        for p in (params.get("paths") or []):
+            if not isinstance(p, str) or not p:
+                continue
+            item = db.photo_get_by_path(p)
+            if item:
+                ids.append(item["id"])
+        ids = list(dict.fromkeys(ids))
+    if not ids:
+        if params.get("paths"):
+            return {"ok": True, "updated": 0, "xmp_written": 0, "siblings": 0,
+                    "errors": [], "items": []}
         raise ValueError("photo_ids required")
     rating = params.get("rating")
     if rating is not None:

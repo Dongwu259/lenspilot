@@ -38,8 +38,11 @@ from editor_info import _detect_color_space, _extract_exif  # noqa: F401
 # Batch cancellation: IPC handlers run in a thread pool, so a cancel command can
 # arrive while batch_apply_edits / batch_export_edited is looping. Flags are
 # keyed by a frontend-generated task_id and consumed at file boundaries.
-_BATCH_CANCEL = set()
-_BATCH_CANCEL_LOCK = threading.Lock()
+# 0.12.0：取消标志迁到共享 task_cancel（HDR / RAW 堆栈 / 批量导出共用）；
+# _BATCH_CANCEL 保留为兼容别名，旧测试/调用方仍可观察。
+import task_cancel  # noqa: E402
+_BATCH_CANCEL = task_cancel._cancelled
+_BATCH_CANCEL_LOCK = task_cancel._lock
 
 # Full-resolution edited image cache for >6000px chunked detail loading. A
 # viewport tile is cut from this image, so a 9000px original is rendered once
@@ -51,17 +54,11 @@ _TILE_LOCK = threading.Lock()
 
 
 def _batch_is_cancelled(task_id):
-    if not task_id:
-        return False
-    with _BATCH_CANCEL_LOCK:
-        return task_id in _BATCH_CANCEL
+    return task_cancel.is_cancelled(task_id)
 
 
 def _batch_clear_cancel(task_id):
-    if not task_id:
-        return
-    with _BATCH_CANCEL_LOCK:
-        _BATCH_CANCEL.discard(task_id)
+    task_cancel.clear(task_id)
 
 
 @command("cancel_batch_task", "editor",
@@ -73,8 +70,7 @@ def handle_cancel_batch_task(params):
     task_id = str(params.get("task_id") or "")
     if not task_id:
         return {"error": "missing task_id"}
-    with _BATCH_CANCEL_LOCK:
-        _BATCH_CANCEL.add(task_id)
+    task_cancel.cancel(task_id)
     return {"ok": True, "task_id": task_id}
 
 
@@ -348,25 +344,71 @@ def handle_reset_edits(params):
         return {"error": str(e)}
 
 
+# ── 批量字段分组（0.12.0，与前端 batch-fields.js 同步）────────────────────
+# 单张照片专属的键（crop/spots/redeye/masks/auto_tone/wb_reference）绝不能
+# 隐式复制给别的照片：旧版 `full_edits.update(edits)` 会把 A 图的裁剪坐标、
+# 污点坐标、蒙版和 AI 定调快照套到 B/C 图上，造成错裁/错修。
+# fields 缺省 = ["tone"]（安全默认）；需要几何/镜头/蒙版/污点必须显式选择。
+_BATCH_FIELD_GROUPS = {
+    "tone": {
+        "exposure", "contrast", "saturation", "warmth", "shadows", "highlights",
+        "sharpness", "wb_temp", "wb_tint", "lut_file", "log_curve", "denoise",
+        "auto_levels", "auto_exposure", "grayscale", "sepia", "srgb", "vibrance",
+        "clarity", "texture", "dehaze", "levels", "curves", "hsl",
+        "color_grading", "color_wheels", "vignette", "grain", "develop",
+    },
+    "geometry": {
+        "rotation", "flip_h", "flip_v", "crop", "rotate_deg",
+        "auto_straighten", "perspective",
+    },
+    "lens": {"optics", "calibration"},
+    "masks": {"masks"},
+    "spots": {"spots", "redeye"},
+}
+_BATCH_FIELD_DEFAULT = ("tone",)
+
+
+def _filter_batch_edits(edits, fields):
+    """按分组白名单过滤批量的 edits；未知分组忽略，非法输入返回空 dict。"""
+    if not isinstance(edits, dict):
+        return {}
+    if fields is None:
+        fields = _BATCH_FIELD_DEFAULT
+    if not isinstance(fields, (list, tuple, set)):
+        fields = _BATCH_FIELD_DEFAULT
+    allowed = set()
+    for g in fields:
+        allowed |= _BATCH_FIELD_GROUPS.get(str(g), set())
+    return {k: v for k, v in edits.items() if k in allowed}
+
+
 @command("batch_apply_edits", "editor",
-         "[编辑器] 把同一组编辑参数批量应用到多张照片（写各图 sidecar + 刷新缩略图）。",
+         "[编辑器] 把所选字段分组的编辑参数批量应用到多张照片（写各图 sidecar + 刷新缩略图）。"
+         "fields 可选 tone/geometry/lens/masks/spots，缺省只复制 tone；"
+         "裁剪/污点/蒙版/AI 定调快照绝不隐式复制。",
          params_schema={"type": "object", "properties": {
              "paths": {"type": "array", "items": {"type": "string"}, "description": "照片路径列表"},
              "edits": {"type": "object", "description": "编辑参数 dict"},
+             "fields": {"type": "array", "items": {"type": "string"},
+                        "description": "要复制的字段分组：tone/geometry/lens/masks/spots；缺省 tone"},
              "task_id": {"type": "string", "description": "可取消任务 id"}},
           "required": ["paths", "edits"], "additionalProperties": False},
          destructive=True)
 def handle_batch_apply_edits(params):
-    """把同一组编辑参数批量应用到多张照片（保存 sidecar + 刷新缩略图）。
+    """把所选字段分组的编辑参数批量应用到多张照片（保存 sidecar + 刷新缩略图）。
 
-    params: paths(列表,必填) / edits(编辑参数 dict)
+    params: paths(列表,必填) / edits(编辑参数 dict) / fields(分组数组,缺省 tone)
     返回: processed / failed, failed_paths
     """
     paths = params.get("paths") or []
-    edits = params.get("edits") or {}
+    raw_edits = params.get("edits") or {}
+    fields = params.get("fields")
+    edits = _filter_batch_edits(raw_edits, fields)
     task_id = str(params.get("task_id") or "")
     if not paths:
         return {"error": "缺少 paths"}
+    if raw_edits and not edits:
+        return {"error": "没有可批量应用的字段（请至少勾选一个字段分组）"}
     # P2-5 批量轻量落定：entries 预读一次复用；每张不带 stats（审计链完整，
     # 检索自动跳过无 stats 条目），各自配对其此前最近一条 AI 建议（如有）
     mem_settle, mem_entries = None, None
@@ -424,7 +466,9 @@ def handle_batch_apply_edits(params):
     if processed:
         _journal("batch", paths[0], edits=edits, count=processed)
     return {"ok": True, "cancelled": cancelled, "processed": processed,
-            "failed": failed, "failed_paths": failed_paths[:50]}
+            "failed": failed, "failed_paths": failed_paths[:50],
+            "fields": list(fields) if isinstance(fields, (list, tuple, set))
+            else list(_BATCH_FIELD_DEFAULT)}
 
 
 # Preset batch: a look owns tone/style keys, but never the target's geometry,
@@ -432,7 +476,7 @@ def handle_batch_apply_edits(params):
 # the target when the preset does not define its own (presets with sky masks
 # are content-aware looks and do transfer).
 _PRESET_KEEP_TARGET = (
-    "rotation", "flip_h", "flip_v", "crop", "rotate_deg",
+    "rotation", "flip_h", "flip_v", "crop", "rotate_deg", "perspective",
     "spots", "redeye", "optics", "calibration", "srgb", "auto_straighten",
 )
 _PRESET_KEEP_TARGET_IF_ABSENT = ("masks", "log_curve")
@@ -1004,7 +1048,7 @@ _MASK_BASE_CACHE = {}
 _MASK_BASE_CACHE_MAX = 4
 # 参与解码/几何/光学基图的 edits 子集（影调不参与，避免每笔全链路重算）
 _MASK_DECODER_KEYS = ("develop", "optics", "rotation", "flip_h", "flip_v",
-                      "crop", "rotate_deg")
+                      "crop", "rotate_deg", "perspective")
 
 
 def _mask_decoder_subset(edits):
@@ -1074,12 +1118,12 @@ def _as_shot_k_cached(path):
          "[编辑器] 蒙版范围预览：把一个蒙版（含多组件组合）算成红色叠加图，"
          "供前端在画布上显示选中范围。内容型蒙版（主题/天空/背景/亮度/颜色）"
          "同样支持。edits 只需传解码/几何/镜头子集（develop/optics/rotation/"
-         "flip/crop/rotate_deg），叠加与当前预览的裁剪/校正一致。只读。",
+         "flip/crop/rotate_deg/perspective），叠加与当前预览的裁剪/校正一致。只读。",
          params_schema={"type": "object", "properties": {
              "path": {"type": "string", "description": "照片绝对路径"},
              "mask": {"type": "object", "description": "蒙版 dict（components 组合，与 edits.masks 元素同构）"},
              "edits": {"type": "object",
-                       "description": "解码/几何/光学子集（develop/optics/rotation/flip_h/flip_v/crop/rotate_deg）"},
+                       "description": "解码/几何/光学子集（develop/optics/rotation/flip_h/flip_v/crop/rotate_deg/perspective）"},
              "max_side": {"type": "integer", "description": "预览长边，默认 1024"}},
           "required": ["path", "mask"], "additionalProperties": False},
          agent_tool=False, workfolder_paths=["path"])

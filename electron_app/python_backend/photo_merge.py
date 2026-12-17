@@ -1,7 +1,7 @@
 """photo_merge.py — HDR 合成 / 全景拼接（P6-2）
 
-  merge_hdr   复用 photo_s.hdr.merge_hdr（OpenCV Mertens 曝光融合，可选 MTB
-              对齐）——LightCraft "HDR (auto-align, deghost)" 的对应实现。
+  handle_merge_hdr  向后兼容包装 → 0.12.0 起由 hdr_merge.py 实现
+              （10-bit/RAW 线性/特征对齐/去鬼影/自动分组，命令 merge_hdr 注册在 hdr_merge）。
   merge_panorama  cv2.Stitcher（PANORAMA 模式）拼接 2-15 张。
 
 输出：<dest_dir>/<首文件名>_hdr.jpg / _pano.jpg（冲突自动加序号，绝不覆盖）。
@@ -38,49 +38,11 @@ def _validated_paths(params, lo, hi, label):
     return (paths, dest_dir), None
 
 
-@command("merge_hdr", "editor",
-         "[工具] 曝光括弧合并 HDR（Mertens 曝光融合，align=true 时 MTB 对齐）。"
-         "输出 <dest_dir>/<首文件名>_hdr.jpg，绝不覆盖已有文件。",
-         params_schema={"type": "object", "properties": {
-             "paths": {"type": "array", "items": {"type": "string"},
-                        "description": "2-7 张同场景不同曝光的照片"},
-             "dest_dir": {"type": "string", "description": "输出目录，默认首图所在目录"},
-             "align": {"type": "boolean", "description": "MTB 对齐（手持括弧建议开）"}},
-          "required": ["paths"], "additionalProperties": False},
-         agent_tool=True)
 def handle_merge_hdr(params):
-    ok, err = _validated_paths(params, 2, _HDR_MAX, "HDR")
-    if err:
-        return {"error": err}
-    paths, dest_dir = ok
-    warnings = []
-    try:
-        from photo_s.hdr import merge_hdr
-        want_align = bool(params.get("align"))
-        try:
-            result = merge_hdr(paths, align=want_align)
-        except Exception as e:
-            # 部分 OpenCV 构建（≥4.x 某些版本）AlignMTB.process 不回填输出，
-            # 或 photo 模块绑定残缺 → 对齐失败自动降级未对齐融合（明确告警，
-            # 不静默：手持括弧可能出现鬼影）。
-            if want_align:
-                result = merge_hdr(paths, align=False)
-                warnings.append("MTB 对齐在当前 OpenCV 构建不可用，已按未对齐融合"
-                                "（手持拍摄可能出现鬼影，建议三脚架括弧）")
-            else:
-                raise
-    except ImportError:
-        return {"error": "HDR 合成需要 opencv（当前环境缺失）"}
-    except Exception as e:
-        return {"error": f"HDR 合并失败: {e}"}
-    stem = os.path.splitext(os.path.basename(paths[0]))[0]
-    out_path = _unique_path(dest_dir, stem + "_hdr", ".jpg")
-    result.save(out_path, quality=95)
-    send_log(f"HDR merged: {len(paths)} -> {out_path}", "info")
-    out = {"ok": True, "path": out_path, "count": len(paths)}
-    if warnings:
-        out["warnings"] = warnings
-    return out
+    """向后兼容入口：旧测试/调用方仍从 photo_merge 取 handle_merge_hdr；
+    实际实现已升级为 hdr_merge（10-bit、RAW 线性、特征对齐、去鬼影）。"""
+    from hdr_merge import handle_merge_hdr as _new_merge_hdr
+    return _new_merge_hdr(params)
 
 
 @command("merge_panorama", "editor",

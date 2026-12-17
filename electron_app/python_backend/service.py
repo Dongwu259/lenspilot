@@ -755,6 +755,24 @@ if __name__ == "__main__":
         send_log(f"Warning: photo_merge module not loaded: {e}\n{traceback.format_exc()}", "error")
 
     try:
+        from hdr_merge import register_handlers as register_hdr_handlers
+        register_hdr_handlers()
+    except Exception as e:
+        send_log(f"Warning: hdr_merge module not loaded: {e}\n{traceback.format_exc()}", "error")
+
+    try:
+        from perspective_fix import register_handlers as register_persp_handlers
+        register_persp_handlers()
+    except Exception as e:
+        send_log(f"Warning: perspective_fix module not loaded: {e}\n{traceback.format_exc()}", "error")
+
+    try:
+        from stack_merge import register_handlers as register_stack_handlers
+        register_stack_handlers()
+    except Exception as e:
+        send_log(f"Warning: stack_merge module not loaded: {e}\n{traceback.format_exc()}", "error")
+
+    try:
         from dng_lens import register_handlers as register_dng_handlers
         register_dng_handlers()
     except Exception as e:

@@ -12,10 +12,13 @@
 const PhotoEditPage = {
   photos: [],            // [{path, name, ext, thumb}]
   _view: [],             // 当前筛选后的可见照片
+  _pageLimit: 300,       // 0.12.0：网格分页（先渲染前 N 张，加载更多递增）
+  _pageStep: 300,
   _compareSel: new Set(),
   _sourceLabel: '',
   _bound: false,
   _filter: 'all',
+  _lastPhotosSig: '',
   _presets: [],          // list_editor_presets（网格内直接套用）
   _presetLoading: false,
   // Compare/Survey overlay: synced zoom/pan + active panel
@@ -34,7 +37,13 @@ const PhotoEditPage = {
     ],
   }],
 
-  onPageEnter() { this._bind(); this._syncFromWorkbench(); this._loadPresets(); },
+  onPageEnter() {
+    this._bind();
+    // 0.12.0：先 loadMeta 加载持久化批次，再同步到页面
+    if (typeof Workbench !== 'undefined' && Workbench.loadMeta) Workbench.loadMeta();
+    this._syncFromWorkbench();
+    this._loadPresets();
+  },
 
   _bind() {
     if (this._bound) return;
@@ -49,11 +58,21 @@ const PhotoEditPage = {
     $('btn-pep-relay-copy').addEventListener('click', () => this.relayFromCopy());
     $('btn-pep-pick-files').addEventListener('click', () => this.pickFiles());
     $('btn-pep-pick-folder').addEventListener('click', () => this.pickFolder());
+    $('btn-pep-fullscreen')?.addEventListener('click', () => {
+      const path = (typeof Workbench !== 'undefined' &&
+        (Workbench.getActive() || Workbench.getSelected()[0])) ||
+        (this._view[0] && this._view[0].path) || (this.photos[0] && this.photos[0].path);
+      if (!path) { App.toast(t('pepEmptyTitle'), 'info'); return; }
+      if (typeof Workbench !== 'undefined') Workbench.setActive(path);
+      App.setPage('editor-workspace');
+    });
     $('btn-pep-compare').addEventListener('click', () => this.openCompare());
     $('btn-pep-survey').addEventListener('click', () => this.openSurvey());
     $('pep-filter').addEventListener('change', (e) => {
       this._filter = e.target.value || 'all';
+      this._pageLimit = this._pageStep;
       this.render();
+      this._loadThumbs();
     });
     $('btn-pep-hdr').addEventListener('click', () => this._merge('hdr'));
     $('btn-pep-pano').addEventListener('click', () => this._merge('pano'));
@@ -71,6 +90,18 @@ const PhotoEditPage = {
     $('btn-pep-sel-clear').addEventListener('click', () => this.selectClear());
     $('btn-pep-wb-clear').addEventListener('click', () => this.clearWorkbench());
     $('btn-pep-paste').addEventListener('click', () => this.pasteEdits());
+    $('btn-pep-ai-tone')?.addEventListener('click', () => this.batchAiTone());
+    if (window.api && window.api.onPythonEvent) {
+      window.api.onPythonEvent((name, data) => {
+        if (name === 'batch_tone_progress' && this._toneAct && typeof Activity !== 'undefined') {
+          const done = data.done || 0, total = data.total || this._toneAct.total || 0;
+          Activity.update(this._toneAct, {
+            current: done, total,
+            detail: t('catBatchToneProgress', { done, total }),
+          });
+        }
+      });
+    }
     $('pc-close').addEventListener('click', () => this.closeCompare());
     document.querySelector('#photo-compare-overlay .pc-backdrop')
       .addEventListener('click', () => this.closeCompare());
@@ -104,16 +135,27 @@ const PhotoEditPage = {
     pcPanels.addEventListener('pointercancel', endPan);
     // 网格事件委托:点卡片进编辑,勾选框进选择
     $('pep-grid').addEventListener('click', (e) => {
+      if (e.target.closest('#pep-load-more')) {
+        this._pageLimit += this._pageStep;
+        this.render();
+        this._loadThumbs();
+        return;
+      }
       const card = e.target.closest('.pep-card');
       if (!card) return;
       const f = this._view[+card.dataset.i];
       if (!f) return;
       if (e.target.closest('.pep-check')) return; // checkbox 走 change
+      const mark = e.target.closest('[data-mark]');
+      if (mark) {
+        if (typeof Workbench !== 'undefined') Workbench.toggleExportMark(f.path);
+        return;
+      }
       const star = e.target.closest('[data-rate]');
       if (star) {
         if (typeof Workbench !== 'undefined') {
           const n = parseInt(star.dataset.rate, 10) || 0;
-          Workbench.setRating(f.path, Workbench.getRating(f.path) === n ? 0 : n);
+          this._setRating(f.path, n);
         }
         return;
       }
@@ -208,7 +250,8 @@ const PhotoEditPage = {
       Workbench.addPhotos(items.map(it => ({
         path: it.path, name: it.name, thumb: it.thumb || '',
         ext: (it.ext || '').replace('.', ''),
-      })), { source: 'catalog' });
+      })), { source: 'catalog', active: paths[0], selectAdded: true });
+      this._compareSel = Workbench.selection;
       this._syncFromWorkbench();
     } else {
       this.loadPaths(paths, t('pepFromBrowser'));
@@ -216,9 +259,48 @@ const PhotoEditPage = {
   },
 
   async relayFromCopy() {
-    const folder = App.config && App.config.copy_target_path;
-    if (!folder) { App.toast(t('pepRelayCopyEmpty'), 'warning'); return; }
-    await this.loadFolder(folder, t('pepFromCopy'));
+    // 0.12.0：不经过 AI 选片，直接从拷卡文件夹进入修图；
+    // 优先最近一次拷卡完成的目标文件夹（last_copy_dest），其次拷卡目标目录，
+    // 都没有时允许当场选择（不再直接失败）。
+    let folder = '';
+    try { folder = localStorage.getItem('last_copy_dest') || ''; } catch (_) {}
+    if (!folder) folder = (App.config && App.config.copy_target_path) || '';
+    if (!folder) {
+      try { folder = await window.api.selectFolder(); } catch (_) { folder = null; }
+      if (!folder) { App.toast(t('pepRelayCopyEmpty'), 'warning'); return; }
+      try { await App.saveConfig({ copy_target_path: folder }); } catch (_) {}
+    }
+    await this.relayFromFolder(folder);
+  },
+
+  /** 把任意文件夹（拷卡目录/日期子目录）直接装入当前批次并全选，进入修图。 */
+  async relayFromFolder(folder) {
+    if (!folder) return false;
+    try {
+      const r = await window.api.sendCommand('list_images_in_folder', { folder });
+      const paths = (r.images || []).map(p => (typeof p === 'string' ? p : p.path)).filter(Boolean);
+      if (!paths.length) { App.toast(t('pepFolderEmpty'), 'warning'); return false; }
+      const photos = paths.map(p => {
+        const name = p.split(/[\\/]/).pop() || p;
+        return { path: p, name, ext: (name.split('.').pop() || '').toLowerCase(), thumb: '', source: 'copy-card' };
+      });
+      this.photos = photos;
+      this._sourceLabel = folder;
+      if (typeof Workbench !== 'undefined') {
+        Workbench.setPhotos(photos, {
+          source: 'copy-card', active: photos[0].path,
+          selection: photos.map(x => x.path),
+        });
+        this._compareSel = Workbench.selection;
+      }
+      this.render();
+      this._loadThumbs();
+      App.toast(t('pepLoaded', { count: photos.length, source: t('pepFromCopy') }), 'success');
+      return true;
+    } catch (e) {
+      App.toast(t('fbLoadFail'), 'error');
+      return false;
+    }
   },
 
   async pickFiles() {
@@ -298,7 +380,12 @@ const PhotoEditPage = {
       ext: f.ext || ((f.path || '').split('.').pop() || '').toLowerCase(),
       thumb: f.thumb || '',
     }));
+    const sig = wb.map(f => f.path).join('\n');
     const same = wb.length === this.photos.length && wb.every((f, i) => this.photos[i] && this.photos[i].path === f.path);
+    if (sig !== this._lastPhotosSig) {
+      this._lastPhotosSig = sig;
+      this._pageLimit = this._pageStep;
+    }
     if (!same) {
       this.photos = wb;
       this.render();
@@ -316,6 +403,7 @@ const PhotoEditPage = {
     this._view = this.photos.filter(f => {
       if (this._filter === 'candidates') return wb && Workbench.isCandidate(f.path);
       if (this._filter === 'stars3') return wb && Workbench.getRating(f.path) >= 3;
+      if (this._filter === 'marked') return wb && Workbench.isExportMarked(f.path);
       return true;
     });
     document.getElementById('pep-empty').classList.toggle('hidden', this.photos.length > 0);
@@ -326,47 +414,103 @@ const PhotoEditPage = {
         ? t('pepFilterCount', { shown: 0, total: this.photos.length })
         : t('pepCount', { count: this._view.length }))
       : '';
-    grid.innerHTML = this._view.map((f, i) => {
+    const limit = Math.max(this._pageStep, this._pageLimit || this._pageStep);
+    const shown = this._view.slice(0, limit);
+    const html = shown.map((f, i) => {
       const sel = this._compareSel.has(f.path);
       const rating = wb ? Workbench.getRating(f.path) : 0;
       const cand = wb && Workbench.isCandidate(f.path);
+      const marked = wb && Workbench.isExportMarked(f.path);
       const thumbSrc = f.thumb ? `local-image://x/?p=${encodeURIComponent(f.thumb)}` : '';
       const stars = [1, 2, 3, 4, 5].map(n =>
         `<button class="pep-star${n <= rating ? ' on' : ''}" data-rate="${n}" title="${t('pepRateN', { n })}">★</button>`
       ).join('');
-      return `<div class="pep-card${sel ? ' pep-sel' : ''}${cand ? ' pep-cand-card' : ''}" data-i="${i}">
+      return `<div class="pep-card${sel ? ' pep-sel' : ''}${cand ? ' pep-cand-card' : ''}${marked ? ' pep-marked-card' : ''}" data-i="${i}">
         <button class="pep-cand${cand ? ' on' : ''}" data-cand="1" title="${t('pepCandidateTip')}"><i class="ph ph-flag"></i></button>
+        <button class="pep-mark${marked ? ' on' : ''}" data-mark="1" title="${t('peExportMarkTip')}"><i class="ph ph-export"></i></button>
         <div class="pep-thumb">${thumbSrc
           ? `<img src="${thumbSrc}" loading="lazy" onerror="this.style.display='none';this.parentElement.classList.add('pep-noimg')">`
-          : ''}<i class="ph ph-image"></i></div>
+          : ''}<i class="ph ph-image"${thumbSrc ? ' style="display:none"' : ''}></i></div>
         <div class="pep-name" title="${this._esc(f.path)}">${this._esc(f.name)}</div>
         <div class="pep-rate" title="${t('pepRateTip')}">${stars}</div>
         <label class="pep-check" title="${t('pepCompareHint')}">
           <input type="checkbox" data-act="cmp" ${sel ? 'checked' : ''}></label>
       </div>`;
     }).join('');
+    const more = this._view.length > shown.length
+      ? `<div class="pep-load-more-wrap"><button id="pep-load-more" class="btn btn-outline btn-sm">${t('pepLoadMore', { shown: shown.length, total: this._view.length })}</button></div>`
+      : '';
+    grid.innerHTML = html + more;
     this._updateSelUI();
   },
 
+  // 0.12.0：分页渲染 + 缩略图并发（3 并发、40 张/批；只加载可见页）
   async _loadThumbs() {
-    const need = this.photos.filter(f => !f.thumb);
-    const batchSize = 30;
-    for (let i = 0; i < need.length; i += batchSize) {
-      const batch = need.slice(i, i + batchSize);
-      try {
-        const r = await window.api.sendCommand('get_thumbnails', { paths: batch.map(f => f.path) });
-        if (r && r.thumbs) {
-          for (const [path, thumb] of Object.entries(r.thumbs)) {
-            const f = this.photos.find(x => x.path === path);
-            if (f) f.thumb = thumb;
+    const visible = (this._view && this._view.length ? this._view : this.photos)
+      .slice(0, Math.max(this._pageStep, this._pageLimit || this._pageStep));
+    const need = visible.filter(f => !f.thumb);
+    if (!need.length) return;
+    const batchSize = 40;
+    const chunks = [];
+    for (let i = 0; i < need.length; i += batchSize) chunks.push(need.slice(i, i + batchSize));
+    let next = 0;
+    let failed = false;
+    const worker = async () => {
+      while (next < chunks.length && !failed) {
+        const batch = chunks[next++];
+        try {
+          const r = await window.api.sendCommand('get_thumbnails', { paths: batch.map(f => f.path) });
+          if (r && r.thumbs) {
+            const got = [];
+            for (const [path, thumb] of Object.entries(r.thumbs)) {
+              const f = this.photos.find(x => x.path === path);
+              if (f) { f.thumb = thumb; got.push(path); }
+            }
+            if (got.length) this._paintThumbs(got);
           }
-          this.render();
+        } catch (_) {
+          failed = true;
+          App.toast(t('fbThumbLoadFail'), 'warning');
         }
-      } catch (_) { App.toast(t('fbThumbLoadFail'), 'warning'); break; }
-    }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, chunks.length) }, () => worker()));
+  },
+
+  _paintThumbs(paths) {
+    const want = new Set(paths);
+    const shown = (this._view || []).slice(0, Math.max(this._pageStep, this._pageLimit || this._pageStep));
+    shown.forEach((f, vi) => {
+      if (!want.has(f.path) || !f.thumb) return;
+      const card = document.querySelector(`.pep-card[data-i="${vi}"]`);
+      const thumb = card && card.querySelector('.pep-thumb');
+      if (!thumb) return;
+      let img = thumb.querySelector('img');
+      if (!img) {
+        img = document.createElement('img');
+        img.loading = 'lazy';
+        img.onerror = () => { img.style.display = 'none'; thumb.classList.add('pep-noimg'); };
+        thumb.prepend(img);
+      }
+      const src = `local-image://x/?p=${encodeURIComponent(f.thumb)}`;
+      if (img.getAttribute('src') !== src) img.src = src;
+      const icon = thumb.querySelector('i.ph');
+      if (icon) icon.style.display = 'none';
+    });
   },
 
   _esc(s) { const d = document.createElement('div'); d.textContent = String(s ?? ''); return d.innerHTML; },
+
+  /** 设置个人星级：写 Workbench 并同步回目录（若该照片在目录库中；含 XMP）。 */
+  _setRating(path, n) {
+    if (typeof Workbench === 'undefined') return;
+    const cur = Workbench.getRating(path);
+    const v = cur === n ? 0 : n;
+    Workbench.setRating(path, v);
+    if (typeof Catalog !== 'undefined' && Catalog.syncRatingByPath) {
+      Catalog.syncRatingByPath(path, v);
+    }
+  },
 
   // ── 勾选选择(不限数量;对比取 2-3,导出取全部选中) ──
 
@@ -555,16 +699,86 @@ const PhotoEditPage = {
       }
       // 后端已刷新缩略图缓存；加时间戳破浏览器缓存（同 pasteEdits）
       const ts = Date.now();
-      paths.forEach(path => {
-        const i = this.photos.findIndex(f => f.path === path);
-        const img = i >= 0 && document.querySelector(`.pep-card[data-i="${i}"] img`);
-        if (img && this.photos[i].thumb) {
-          img.src = `local-image://x/?p=${encodeURIComponent(this.photos[i].thumb)}&t=${ts}`;
+      const wantP = new Set(paths);
+      (this._view || []).forEach((f, vi) => {
+        if (!wantP.has(f.path)) return;
+        const img = document.querySelector(`.pep-card[data-i="${vi}"] img`);
+        if (img && f.thumb) {
+          img.src = `local-image://x/?p=${encodeURIComponent(f.thumb)}&t=${ts}`;
         }
       });
     } catch (e) {
       App.toast(t('pePresetBatchFail') + (e.message || ''), 'error');
       if (act && typeof Activity !== 'undefined') Activity.fail(act, e.message || '');
+    }
+  },
+
+  // ── 批量 AI 定调（0.12.0：修图页也可直接对选中照片执行，不必回目录） ──
+
+  async batchAiTone() {
+    const items = (typeof Workbench !== 'undefined') ? Workbench.getSelectedPhotos() : [];
+    const paths = items.map(f => f.path).filter(Boolean);
+    if (!paths.length) { App.toast(t('peBatchNoSelection'), 'warning'); return; }
+    const ok = await Modal.showConfirm(
+      t('catBatchTone'),
+      t('catBatchToneConfirm', { n: paths.length })
+    );
+    if (!ok) return;
+    const previous = {};
+    const taskId = 'peptone-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    const act = (typeof Activity !== 'undefined')
+      ? Activity.start({
+        title: t('catBatchTone'),
+        detail: t('catBatchToneProgress', { done: 0, total: paths.length }),
+        total: paths.length, cancelable: true,
+        onCancel: () => { window.api.sendCommand('cancel_batch_task', { task_id: taskId }).catch(() => {}); },
+      })
+      : '';
+    this._toneAct = act;
+    this._updateSelUI();
+    try {
+      await Promise.all(paths.map(async p => {
+        try {
+          const r = await window.api.sendCommand('get_edits', { path: p });
+          previous[p] = (r && r.edits) ? r.edits : {};
+        } catch (_) { previous[p] = {}; }
+      }));
+      const r = await window.api.sendCommand('batch_auto_tone', {
+        paths, engine: 'distill', strength: 1.0, task_id: taskId,
+      });
+      if (r && r.error) throw new Error(r.error);
+      const fail = r.failed || 0;
+      if (r.cancelled) {
+        const msg = t('catBatchToneCancelled', { ok: r.processed || 0 });
+        App.toast(msg, 'warning');
+        if (act && typeof Activity !== 'undefined') Activity.markCancelled(act);
+      } else {
+        const msg = t('catBatchToneDone', { ok: r.processed || 0, fail });
+        App.toast(msg, fail ? 'warning' : 'success');
+        if (act && typeof Activity !== 'undefined') Activity.finish(act, { detail: msg });
+      }
+      if (r.processed && typeof App !== 'undefined' && App.pushUndo) {
+        App.pushUndo(t('catBatchToneUndo', { count: r.processed }), async () => {
+          for (const [p, edits] of Object.entries(previous)) {
+            try { await window.api.sendCommand('save_edits', { path: p, edits }); } catch (_) {}
+          }
+        });
+      }
+      // 后端已刷新缩略图缓存：换时间戳让网格图重新取图
+      const ts = Date.now();
+      const want = new Set(paths);
+      (this._view || []).forEach((f, vi) => {
+        if (!want.has(f.path)) return;
+        const img = document.querySelector(`.pep-card[data-i="${vi}"] img`);
+        if (img && f.thumb) img.src = `local-image://x/?p=${encodeURIComponent(f.thumb)}&t=${ts}`;
+      });
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      App.toast(t('catBatchToneFail') + ': ' + msg, 'error');
+      if (act && typeof Activity !== 'undefined') Activity.fail(act, msg);
+    } finally {
+      this._toneAct = null;
+      this._updateSelUI();
     }
   },
 
@@ -578,6 +792,10 @@ const PhotoEditPage = {
     const panoBtn = document.getElementById('btn-pep-pano');
     if (panoBtn) panoBtn.disabled = n < 2;
     document.getElementById('btn-pep-export').disabled = n < 1;
+    const fsBtn = document.getElementById('btn-pep-fullscreen');
+    if (fsBtn) fsBtn.disabled = this.photos.length < 1;
+    const aiBtn = document.getElementById('btn-pep-ai-tone');
+    if (aiBtn) aiBtn.disabled = n < 1 || !!this._toneAct;
     document.getElementById('btn-pep-paste').disabled =
       n < 1 || !(typeof PhotoEdit !== 'undefined' && PhotoEdit._clipboard);
     document.getElementById('pep-compare-label').textContent = n ? t('pepCompareN', { count: n }) : t('pepCompare');
@@ -587,28 +805,82 @@ const PhotoEditPage = {
     this._updatePresetUI();
   },
 
-  // ── 粘贴编辑(剪贴板来自 PhotoEdit._copyEdits,不含裁剪) ──
+  // ── 粘贴编辑(剪贴板来自 PhotoEdit._copyEdits；粘贴时按字段分组选择) ──
 
   async pasteEdits() {
     const clip = (typeof PhotoEdit !== 'undefined' && PhotoEdit._clipboard) || null;
     if (!clip) { App.toast(t('pepPasteEmpty'), 'warning'); return; }
     const paths = [...this._compareSel];
     if (!paths.length) { App.toast(t('pepPasteNoSel'), 'warning'); return; }
+    const groups = (typeof BatchFields !== 'undefined')
+      ? await BatchFields.pick({
+        title: t('bfPasteTitle', { count: paths.length }),
+        description: t('pepPasteMsg', { count: paths.length }),
+        confirmText: t('pepPaste'),
+      })
+      : ['tone'];
+    if (!groups) return;
+    const edits = (typeof BatchFields !== 'undefined')
+      ? BatchFields.filterEdits(clip, groups)
+      : clip;
+    if (!Object.keys(edits).length) {
+      App.toast(t('bfNothingToApply'), 'warning');
+      return;
+    }
+    const previous = {};
+    const taskId = 'paste-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    const act = (typeof Activity !== 'undefined')
+      ? Activity.start({
+        title: t('pepPaste'), detail: t('actPhotosN', { count: paths.length }),
+        total: paths.length, cancelable: true,
+        onCancel: () => { window.api.sendCommand('cancel_batch_task', { task_id: taskId }).catch(() => {}); },
+      })
+      : '';
     try {
-      const r = await window.api.sendCommand('batch_apply_edits', { paths, edits: clip });
-      if (r && r.error) { App.toast(t('peBatchFail') + r.error, 'error'); return; }
-      App.toast(t('peBatchDone', { ok: r.processed || 0, fail: r.failed || 0 }),
-        r.failed ? 'warning' : 'success');
-      // 后端已刷新缩略图缓存,加时间戳破浏览器缓存
+      await Promise.all(paths.map(async p => {
+        try {
+          const r = await window.api.sendCommand('get_edits', { path: p });
+          previous[p] = (r && r.edits) ? r.edits : {};
+        } catch (_) { previous[p] = {}; }
+      }));
+      const r = await window.api.sendCommand('batch_apply_edits', {
+        paths, edits, fields: groups, task_id: taskId,
+      });
+      if (r && r.error) {
+        App.toast(t('peBatchFail') + r.error, 'error');
+        if (act && typeof Activity !== 'undefined') Activity.fail(act, r.error);
+        return;
+      }
+      const fail = r.failed || 0;
+      if (r.cancelled) {
+        App.toast(t('peBatchCancelled'), 'warning');
+        if (act && typeof Activity !== 'undefined') Activity.markCancelled(act);
+      } else {
+        const msg = t('peBatchDone', { ok: r.processed || 0, fail });
+        App.toast(msg, fail ? 'warning' : 'success');
+        if (act && typeof Activity !== 'undefined') Activity.finish(act, { detail: msg });
+      }
+      if (r.processed && typeof App !== 'undefined' && App.pushUndo) {
+        App.pushUndo(t('pepPasteUndo', { count: r.processed }), async () => {
+          for (const [p, e] of Object.entries(previous)) {
+            try { await window.api.sendCommand('save_edits', { path: p, edits: e }); } catch (_) {}
+          }
+        });
+      }
+      // 后端已刷新缩略图缓存,加时间戳破浏览器缓存（_view 是当前筛选后的可见列表）
       const ts = Date.now();
-      paths.forEach(p => {
-        const i = this.photos.findIndex(f => f.path === p);
-        const img = i >= 0 && document.querySelector(`.pep-card[data-i="${i}"] img`);
-        if (img && this.photos[i].thumb) {
-          img.src = `local-image://x/?p=${encodeURIComponent(this.photos[i].thumb)}&t=${ts}`;
+      const want = new Set(paths);
+      (this._view || []).forEach((f, vi) => {
+        if (!want.has(f.path)) return;
+        const img = document.querySelector(`.pep-card[data-i="${vi}"] img`);
+        if (img && f.thumb) {
+          img.src = `local-image://x/?p=${encodeURIComponent(f.thumb)}&t=${ts}`;
         }
       });
-    } catch (e) { App.toast(t('peBatchFail') + e.message, 'error'); }
+    } catch (e) {
+      App.toast(t('peBatchFail') + e.message, 'error');
+      if (act && typeof Activity !== 'undefined') Activity.fail(act, e.message || '');
+    }
   },
 
   // ── 并排对比 overlay(2-3 张) ──
@@ -709,7 +981,7 @@ const PhotoEditPage = {
           e.stopPropagation();
           if (typeof Workbench === 'undefined') return;
           const n = parseInt(btn.dataset.rate, 10) || 0;
-          Workbench.setRating(p, Workbench.getRating(p) === n ? 0 : n);
+          this._setRating(p, n);
           const now = Workbench.getRating(p);
           div.querySelectorAll('[data-rate]').forEach(b => {
             b.classList.toggle('on', (parseInt(b.dataset.rate, 10) || 0) <= now);

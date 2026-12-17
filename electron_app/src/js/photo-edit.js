@@ -34,8 +34,11 @@ const PhotoEdit = {
   // ── 调色 (LR) 复合控件状态 ──
   _hsl: {},              // {red: [dh, ds, dl], ...} 仅存非零色域
   _hslDomain: 'red',
-  _grading: {},          // {shadows: [hue, sat, lum], ...} 仅存生效区
+  _grading: {},          // {shadows: [hue, sat, lum], ...} 仅存生效区（旧路径）
   _gradingZone: 'shadows',
+  _wheels: {},           // 四色轮 {shadows/midtones/highlights/offset: [hue, sat, lum]}（0.12.0）
+  _legacyColorMode: false,
+  _wheelsDrawn: false,
   // ── 色调曲线(点曲线)状态 ──
   _curves: {},           // {rgb|r|g|b: [[x,y],...]} 仅存非恒等通道
   _curveCh: 'rgb',
@@ -63,6 +66,11 @@ const PhotoEdit = {
   _cropMode: false,
   _cropRect: null,       // {x,y,w,h} 显示坐标(相对裁剪层)
   _cropRatio: 'free',
+  _cropTouched: false,
+  // ── 透视校准（0.12.0）──
+  _geoOutDims: null,     // perspective_metrics 返回的透视后尺寸 {w,h}
+  _geoDimsKey: '',       // 与 _effDims 当前几何参数对应的 key（避免用过期尺寸）
+  _geoDimsToken: 0,
   _zoom: false,
   _zoomScale: 1,          // 相对“适应窗口”的倍数（1 = fit）
   _zoomBaseW: 0, _zoomBaseH: 0, // 进入缩放时的适应尺寸（冻结）
@@ -159,10 +167,11 @@ const PhotoEdit = {
       auto_straighten: false,
       // ── 调色 (LR) ──
       vibrance: 0, wb_tint: 0, clarity: 0, texture: 0, dehaze: 0,
-      levels: null, curves: null, hsl: null, color_grading: null,
+      levels: null, curves: null, hsl: null, color_grading: null, color_wheels: null,
       calibration: null,
       masks: null, spots: null, redeye: null, optics: null,
       vignette: null, grain: null, rotate_deg: 0,
+      perspective: null,
       develop: null,
     };
   },
@@ -200,8 +209,13 @@ const PhotoEdit = {
     this._lastPreviewMaxSide = 0;
     clearTimeout(this._viewportResizeTimer);
 
-    // Reset sliders to defaults
+    // Reset sliders to defaults（先清空上一张的 edits，防透视维度请求用到旧状态）
+    this._edits = {};
+    this._geoOutDims = null;
+    this._geoDimsKey = '';
+    this._geoDimsToken = (this._geoDimsToken || 0) + 1;
     this._setSliders(this._defaultEdits());
+    this._syncPerspGrid();
     this._editsLoaded = false;
     this._presetBase = null;
     this._presetApplied = null;
@@ -370,6 +384,8 @@ const PhotoEdit = {
     $('pe-reset').addEventListener('click', () => this._reset());
     $('pe-save').addEventListener('click', () => this._save());
     $('pe-export').addEventListener('click', () => this._export());
+    $('pe-export-mark')?.addEventListener('click', () => this._toggleExportMark());
+    $('pe-export-current')?.addEventListener('click', () => this._exportCurrent());
     $('pe-undo').addEventListener('click', () => this._undo());
     $('pe-redo').addEventListener('click', () => this._redo());
 
@@ -568,6 +584,47 @@ const PhotoEdit = {
       $(id).addEventListener('input', () => this._onCgInput(id));
     });
 
+    // ── 混色器单色重置 / 四色轮（0.12.0）──
+    $('pe-hsl-reset-color')?.addEventListener('click', () => this._resetHslColor());
+    $('pe-cg-legacy-toggle')?.addEventListener('click', () => {
+      const box = document.getElementById('pe-cg-legacy');
+      if (!box) return;
+      box.classList.toggle('hidden');
+      $('pe-cg-legacy-toggle').classList.toggle('active', !box.classList.contains('hidden'));
+    });
+    const wheelsEl = document.getElementById('pe-wheels');
+    if (wheelsEl) {
+      wheelsEl.addEventListener('pointerdown', (e) => {
+        const wrap = e.target.closest('.pe-wheel-wrap');
+        if (!wrap) return;
+        e.preventDefault();
+        const zone = wrap.dataset.zone;
+        const move = (ev) => this._onWheelPointer(zone, wrap, ev);
+        const up = () => {
+          document.removeEventListener('pointermove', move);
+          document.removeEventListener('pointerup', up);
+          document.removeEventListener('pointercancel', up);
+        };
+        move(e);
+        document.addEventListener('pointermove', move);
+        document.addEventListener('pointerup', up);
+        document.addEventListener('pointercancel', up);
+      });
+      wheelsEl.addEventListener('dblclick', (e) => {
+        const wrap = e.target.closest('.pe-wheel-wrap');
+        if (wrap) this._resetWheel(wrap.dataset.zone);
+      });
+      wheelsEl.addEventListener('click', (e) => {
+        const btn = e.target.closest('.pe-wheel-reset');
+        if (btn) this._resetWheel(btn.dataset.zone);
+      });
+      wheelsEl.addEventListener('input', (e) => {
+        const sl = e.target.closest('.pe-wheel-lum');
+        if (!sl) return;
+        this._onWheelLumInput(sl.dataset.zone, parseInt(sl.value, 10) || 0);
+      });
+    }
+
     // ── 色调曲线: 通道切换 / 重置 / 画布交互 ──
     $('pe-curve-tabs').querySelectorAll('[data-ch]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -712,7 +769,41 @@ const PhotoEdit = {
     $('pe-flip-v').addEventListener('click', () => this._flip('flip_v'));
     $('pe-copy-edits').addEventListener('click', () => this._copyEdits());
     // 水平校正拖动中只预览; 松手(change)时若有裁剪框则清除(画布尺寸已变)
+    $('pe-straighten').addEventListener('input', () => {
+      const l = document.getElementById('pe-straighten-val');
+      if (l) l.textContent = (parseInt($('pe-straighten').value, 10) / 10 || 0).toFixed(1) + '°';
+      this._geoDimsKey = '';
+      this._schedulePreview();
+    });
     $('pe-straighten').addEventListener('change', () => this._onGeometryChange());
+
+    // ── 透视校准（0.12.0）──
+    ['vertical', 'horizontal', 'scale'].forEach(name => {
+      const el = document.getElementById(`pe-persp-${name}`);
+      if (!el) return;
+      el.addEventListener('input', () => {
+        this._geoDimsKey = '';
+        this._syncPerspUI();
+        this._refreshGeoDims();
+        this._schedulePreview();
+      });
+      el.addEventListener('change', () => this._onPerspectiveCommit());
+    });
+    const perspAc = document.getElementById('pe-persp-autocrop');
+    if (perspAc) {
+      perspAc.addEventListener('change', () => {
+        this._geoDimsKey = '';
+        this._syncPerspUI();
+        this._refreshGeoDims();
+        this._schedulePreview();
+      });
+    }
+    const perspGrid = document.getElementById('pe-persp-grid-toggle');
+    if (perspGrid) {
+      perspGrid.addEventListener('change', () => this._syncPerspGrid());
+    }
+    document.getElementById('pe-persp-auto')?.addEventListener('click', () => this._autoVertical());
+    document.getElementById('pe-persp-reset')?.addEventListener('click', () => this._resetPerspective());
 
     // ── 裁剪层交互: 拖新建 / 框内移动 / 四角缩放 ──
     $('pe-crop-layer').addEventListener('pointerdown', (e) => this._onCropPointerDown(e));
@@ -964,6 +1055,9 @@ const PhotoEdit = {
     this._edits = {};
     this._hideAiCard();
     this._imgW = 0; this._imgH = 0;
+    this._geoOutDims = null;
+    this._geoDimsKey = '';
+    this._geoDimsToken = (this._geoDimsToken || 0) + 1;
     this._setSliders(this._defaultEdits());
     this._editsLoaded = false;
     this._presetBase = null;
@@ -1000,6 +1094,38 @@ const PhotoEdit = {
     document.querySelectorAll('.pe-film-cell').forEach(cell => {
       cell.classList.toggle('active', parseInt(cell.dataset.i, 10) === this._fileIndex);
     });
+    this._syncExportMarkUI();
+  },
+
+  _syncExportMarkUI() {
+    const btn = document.getElementById('pe-export-mark');
+    if (!btn) return;
+    const on = !!(this._path && typeof Workbench !== 'undefined' && Workbench.isExportMarked(this._path));
+    btn.classList.toggle('btn-primary', on);
+    btn.classList.toggle('btn-outline', !on);
+    const span = btn.querySelector('span');
+    if (span) span.textContent = on ? t('peExportMarked') : t('peExportMark');
+    btn.title = t('peExportMarkTip');
+  },
+
+  _toggleExportMark() {
+    if (!this._path || typeof Workbench === 'undefined') return;
+    const on = Workbench.toggleExportMark(this._path);
+    this._syncExportMarkUI();
+    App.toast(t(on ? 'peExportMarkOn' : 'peExportMarkOff'), 'success');
+  },
+
+  async _exportCurrent() {
+    if (!this._path) return;
+    // 临时单张导出：可选项格式/尺寸/水印，不加入批量导出页清单
+    this._commitChange();
+    const saved = await this._flushSave();
+    if (!saved) App.toast(t('peExportSaveWarn'), 'warning');
+    if (typeof BatchExport !== 'undefined' && BatchExport.open) {
+      BatchExport.open([this._path]);
+    } else {
+      await this._export();
+    }
   },
 
   _filmThumb(f) {
@@ -1119,6 +1245,7 @@ const PhotoEdit = {
         else if (id === 'pe-mask-toggle' || id === 'pe-mask-wrap') scope = 'mask';
         else if (id === 'pe-hist-toggle' || id === 'pe-hist-wrap') scope = 'history';
         else if (id === 'pe-vc-toggle' || id === 'pe-vc-wrap') scope = 'version';
+        else if (id === 'pe-persp-section') scope = 'crop';
         else if (el.querySelector && el.querySelector('#pe-crop-btn, #pe-straighten')) scope = 'crop';
         return { el, scope };
       });
@@ -1818,7 +1945,14 @@ const PhotoEdit = {
     });
     e.calibration = Object.keys(cal).length ? cal : null;
     e.hsl = Object.keys(this._hsl).length ? this._hsl : null;
-    e.color_grading = Object.keys(this._grading).length ? this._grading : null;
+    if (this._legacyColorMode) {
+      e.color_grading = Object.keys(this._grading).length ? this._grading : null;
+      e.color_wheels = null;
+    } else {
+      e.color_wheels = Object.keys(this._wheels).length
+        ? JSON.parse(JSON.stringify(this._wheels)) : null;
+      e.color_grading = null;
+    }
     e.curves = Object.keys(this._curves).length ? JSON.parse(JSON.stringify(this._curves)) : null;
     e.masks = this._masks.length ? JSON.parse(JSON.stringify(this._masks)) : null;
     // ── 污点/红眼（spots 与 redeye 拆两键,mode==='redeye' 归 redeye） ──
@@ -1847,6 +1981,7 @@ const PhotoEdit = {
     e.flip_v = !!this._edits.flip_v;
     e.crop = this._edits.crop || null;
     e.rotate_deg = g('pe-straighten') / 10;
+    e.perspective = this._readPerspectiveEdits();
     // ── AI 自动修图参数快照（存于 this._edits,非滑杆;None = 关） ──
     e.auto_tone = (this._edits.auto_tone && typeof this._edits.auto_tone === 'object')
       ? this._edits.auto_tone : null;
@@ -1878,6 +2013,10 @@ const PhotoEdit = {
   },
 
   _setSliders(edits) {
+    if (edits && typeof edits === 'object' &&
+        ('color_wheels' in edits || 'color_grading' in edits)) {
+      this._applyColorStateFromEdits(edits);
+    }
     Object.entries(edits).forEach(([k, v]) => {
       // ── RAW 开发段：两个 select + 联动滑杆（手动色温/色调/曝光值住在 develop 里） ──
       if (k === 'develop') {
@@ -1934,11 +2073,8 @@ const PhotoEdit = {
         this._syncHslSliders();
         return;
       }
-      if (k === 'color_grading') {
-        this._grading = (v && typeof v === 'object') ? JSON.parse(JSON.stringify(v)) : {};
-        this._syncCgSliders();
-        return;
-      }
+      if (k === 'color_grading' || k === 'color_wheels') return;  // 已由 _applyColorStateFromEdits 统一同步
+
       if (k === 'curves') {
         this._curves = (v && typeof v === 'object') ? JSON.parse(JSON.stringify(v)) : {};
         this._renderCurve();
@@ -2007,6 +2143,22 @@ const PhotoEdit = {
         if (s) { s.value = Math.round((v || 0) * 10); const l = document.getElementById('pe-straighten-val'); if (l) l.textContent = (v || 0).toFixed(1) + '°'; }
         return;
       }
+      if (k === 'perspective') {
+        const p = (v && typeof v === 'object') ? v : {};
+        const sv = document.getElementById('pe-persp-vertical');
+        const sh = document.getElementById('pe-persp-horizontal');
+        const sc = document.getElementById('pe-persp-scale');
+        const ac = document.getElementById('pe-persp-autocrop');
+        if (sv) sv.value = Math.max(-100, Math.min(100, Math.round(Number(p.vertical) || 0)));
+        if (sh) sh.value = Math.max(-100, Math.min(100, Math.round(Number(p.horizontal) || 0)));
+        if (sc) sc.value = Math.max(100, Math.min(200, Math.round((Number(p.scale) || 1) * 100)));
+        if (ac) ac.checked = p.auto_crop !== false;
+        this._geoOutDims = null;
+        this._geoDimsKey = '';
+        this._syncPerspUI();
+        this._refreshGeoDims();
+        return;
+      }
       // 常规键: edits 键下划线 → 元素 id 连字符('wb_temp' → 'pe-wb-temp')
       const el = document.getElementById(`pe-${k.replace(/_/g, '-')}`);
       const valEl = document.getElementById(`pe-${k.replace(/_/g, '-')}-val`);
@@ -2058,6 +2210,10 @@ const PhotoEdit = {
     cur[i] = i === 0 ? raw : raw / 10;
     // 区域仅在饱和或明度非零时生效(色相单独无作用)
     if (Math.abs(cur[1]) < 1e-6 && Math.abs(cur[2]) < 1e-6) delete this._grading[z]; else this._grading[z] = cur;
+    // 修改旧滑杆 → 旧 color_grading 路径接管；色轮 UI 同步显示旧值
+    this._legacyColorMode = true;
+    this._wheels = this._wheelsFromLegacy(this._grading);
+    this._syncWheelsUI();
     this._syncCgLabels();
     this._schedulePreview();
   },
@@ -2074,6 +2230,169 @@ const PhotoEdit = {
     document.getElementById('pe-cg-hue-val').textContent = document.getElementById('pe-cg-hue').value + '°';
     document.getElementById('pe-cg-sat-val').textContent = (document.getElementById('pe-cg-sat').value / 10).toFixed(1);
     document.getElementById('pe-cg-lum-val').textContent = (document.getElementById('pe-cg-lum').value / 10).toFixed(1);
+  },
+
+
+  _resetHslColor() {
+    const d = this._hslDomain;
+    delete this._hsl[d];
+    this._syncHslSliders();
+    this._schedulePreview();
+  },
+
+  // ── 四色轮 / 混色器（0.12.0）──
+
+  _wheelsFromLegacy(cg) {
+    const out = {};
+    if (!cg || typeof cg !== 'object') return out;
+    ['shadows', 'midtones', 'highlights'].forEach(z => {
+      const tr = cg[z];
+      if (Array.isArray(tr) && tr.length >= 2) {
+        const hue = ((Number(tr[0]) || 0) % 360 + 360) % 360;
+        const sat = Math.max(-1, Math.min(1, Number(tr[1]) || 0));
+        const lum = Math.max(-1, Math.min(1, Number(tr[2]) || 0));
+        if (Math.abs(sat) > 0.001 || Math.abs(lum) > 0.001) out[z] = [hue, sat, lum];
+      }
+    });
+    return out;
+  },
+
+  _applyColorStateFromEdits(edits) {
+    const cw = (edits && edits.color_wheels && typeof edits.color_wheels === 'object')
+      ? edits.color_wheels : null;
+    const cg = (edits && edits.color_grading && typeof edits.color_grading === 'object')
+      ? edits.color_grading : null;
+    if (cw && Object.keys(cw).length) {
+      this._wheels = JSON.parse(JSON.stringify(cw));
+      this._grading = {};
+      this._legacyColorMode = false;
+    } else if (cg && Object.keys(cg).length) {
+      this._grading = JSON.parse(JSON.stringify(cg));
+      this._wheels = this._wheelsFromLegacy(cg);
+      this._legacyColorMode = true;
+    } else {
+      this._wheels = {};
+      this._grading = {};
+      this._legacyColorMode = false;
+    }
+    this._syncWheelsUI();
+    this._syncCgSliders();
+  },
+
+  _drawColorWheels() {
+    if (this._wheelsDrawn) return;
+    const zones = ['shadows', 'midtones', 'highlights', 'offset'];
+    let ok = false;
+    const hsl2rgb = (h, s, l) => {
+      const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+      const p = 2 * l - q;
+      const f = (t) => {
+        t = ((t % 1) + 1) % 1;
+        if (t < 1 / 6) return p + (q - p) * 6 * t;
+        if (t < 1 / 2) return q;
+        if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+        return p;
+      };
+      return [Math.round(f(h + 1 / 3) * 255), Math.round(f(h) * 255),
+        Math.round(f(h - 1 / 3) * 255)];
+    };
+    zones.forEach(z => {
+      const c = document.getElementById(`pe-wheel-canvas-${z}`);
+      if (!c) return;
+      let ctx;
+      try { ctx = c.getContext('2d'); } catch (_) { return; }
+      if (!ctx) return;
+      const W = c.width, H = c.height;
+      let img;
+      try { img = ctx.createImageData(W, H); } catch (_) { return; }
+      const d = img.data;
+      const cx = (W - 1) / 2, cy = (H - 1) / 2;
+      const R = Math.min(cx, cy) - 1.5;
+      for (let y = 0; y < H; y++) {
+        const dy = y - cy;
+        for (let x = 0; x < W; x++) {
+          const dx = x - cx;
+          const r = Math.hypot(dx, dy);
+          if (r > R) continue;
+          const hue = ((Math.atan2(dy, dx) * 180 / Math.PI) + 360) % 360;
+          const sat = Math.min(1, r / R);
+          const rgb = hsl2rgb(hue / 360, sat, 1 - sat * 0.5);
+          const i = (y * W + x) * 4;
+          d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2]; d[i + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      ok = true;
+    });
+    this._wheelsDrawn = ok;
+  },
+
+  _syncWheelsUI() {
+    this._drawColorWheels();
+    ['shadows', 'midtones', 'highlights', 'offset'].forEach(z => {
+      const st = this._wheels[z] || [0, 0, 0];
+      const hue = Number(st[0]) || 0;
+      const sat = Math.max(-1, Math.min(1, Number(st[1]) || 0));
+      const lum = Math.max(-1, Math.min(1, Number(st[2]) || 0));
+      const m = document.getElementById(`pe-wheel-marker-${z}`);
+      if (m) {
+        const rad = hue * Math.PI / 180;
+        const rr = Math.max(0, Math.min(1, Math.abs(sat))) * 50;
+        m.style.left = (56 + Math.cos(rad) * rr).toFixed(1) + 'px';
+        m.style.top = (56 + Math.sin(rad) * rr).toFixed(1) + 'px';
+        m.style.opacity = Math.abs(sat) > 0.005 ? '1' : '0.35';
+        m.style.borderColor = sat < -0.005 ? '#f87171' : '#fff';
+      }
+      const sl = document.getElementById(`pe-wheel-lum-${z}`);
+      if (sl) sl.value = Math.round(lum * 100);
+      const lv = document.getElementById(`pe-wheel-lum-${z}-val`);
+      if (lv) lv.textContent = lum.toFixed(1);
+      const ro = document.getElementById(`pe-wheel-readout-${z}`);
+      if (ro) ro.textContent = `H ${Math.round(hue)}° · S ${Math.round(sat * 100)}% · L ${lum.toFixed(1)}`;
+    });
+  },
+
+  _onWheelPointer(zone, wrap, ev) {
+    const rect = wrap.getBoundingClientRect();
+    if (!rect.width) return;
+    const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+    const dx = ev.clientX - cx, dy = ev.clientY - cy;
+    const R = rect.width * 0.45;
+    const dist = Math.hypot(dx, dy);
+    const sat = Math.min(1, Math.max(0, dist / R));
+    const hue = ((Math.atan2(dy, dx) * 180 / Math.PI) + 360) % 360;
+    const cur = this._wheels[zone] || [0, 0, 0];
+    const lum = Number(cur[2]) || 0;
+    this._setWheelState(zone, sat < 0.005 ? (Number(cur[0]) || 0) : hue, sat, lum);
+  },
+
+  _onWheelLumInput(zone, raw) {
+    const cur = this._wheels[zone] || [0, 0, 0];
+    this._setWheelState(zone, Number(cur[0]) || 0, Number(cur[1]) || 0, raw / 100);
+  },
+
+  _setWheelState(zone, hue, sat, lum) {
+    sat = Math.max(0, Math.min(1, Number(sat) || 0));
+    lum = Math.max(-1, Math.min(1, Number(lum) || 0));
+    hue = ((Number(hue) || 0) % 360 + 360) % 360;
+    if (sat < 0.005 && Math.abs(lum) < 0.005) delete this._wheels[zone];
+    else this._wheels[zone] = [Math.round(hue * 10) / 10,
+      Math.round(sat * 1000) / 1000, Math.round(lum * 1000) / 1000];
+    // 首次/任意色轮编辑 → 写 color_wheels，清旧 color_grading
+    this._legacyColorMode = false;
+    this._grading = {};
+    this._syncCgSliders();
+    this._syncWheelsUI();
+    this._schedulePreview();
+  },
+
+  _resetWheel(zone) {
+    delete this._wheels[zone];
+    this._legacyColorMode = false;
+    this._grading = {};
+    this._syncCgSliders();
+    this._syncWheelsUI();
+    this._schedulePreview();
   },
 
   // ── 色调曲线(点曲线) ──
@@ -2890,6 +3209,157 @@ const PhotoEdit = {
   _maskBmpLast: null,          // {id, img} 当前蒙版上一张位图（涂抹时先垫底）
 
   // 解码/几何/光学子集：mask_preview 用它对齐裁剪、旋转、水平校正与镜头校正
+  _readStraightenDeg() {
+    const el = document.getElementById('pe-straighten');
+    return el ? (parseInt(el.value, 10) || 0) / 10 : 0;
+  },
+
+  _readPerspectiveEdits() {
+    const $ = id => document.getElementById(id);
+    const sv = $('pe-persp-vertical'), sh = $('pe-persp-horizontal');
+    const sc = $('pe-persp-scale'), ac = $('pe-persp-autocrop');
+    if (!sv && !sh && !sc) return null;
+    const vertical = sv ? (parseInt(sv.value, 10) || 0) : 0;
+    const horizontal = sh ? (parseInt(sh.value, 10) || 0) : 0;
+    const scale = sc ? Math.max(100, Math.min(200, parseInt(sc.value, 10) || 100)) / 100 : 1;
+    const auto_crop = ac ? !!ac.checked : true;
+    if (!vertical && !horizontal && Math.abs(scale - 1) < 0.001) return null;
+    return { vertical, horizontal, scale, auto_crop };
+  },
+
+  _perspActive() {
+    return !!this._readPerspectiveEdits();
+  },
+
+  _geoKey() {
+    return JSON.stringify([
+      this._edits.rotation || 0, !!this._edits.flip_h, !!this._edits.flip_v,
+      this._readStraightenDeg(), this._readPerspectiveEdits(),
+    ]);
+  },
+
+  _syncPerspUI() {
+    const $ = id => document.getElementById(id);
+    const v = parseInt(($('pe-persp-vertical') || {}).value, 10) || 0;
+    const h = parseInt(($('pe-persp-horizontal') || {}).value, 10) || 0;
+    const sc = parseInt(($('pe-persp-scale') || {}).value, 10) || 100;
+    const vl = $('pe-persp-vertical-val'); if (vl) vl.textContent = (v / 100 * 25).toFixed(1) + '°';
+    const hl = $('pe-persp-horizontal-val'); if (hl) hl.textContent = (h / 100 * 25).toFixed(1) + '°';
+    const sl = $('pe-persp-scale-val'); if (sl) sl.textContent = sc + '%';
+    this._updatePerspInfo();
+  },
+
+  _updatePerspInfo() {
+    const el = document.getElementById('pe-persp-info');
+    if (!el) return;
+    if (!this._perspActive()) { el.textContent = t('pePerspInfo'); return; }
+    let msg = t('pePerspActiveInfo');
+    if (this._geoOutDims && this._geoDimsKey === this._geoKey()) {
+      msg += ' · ' + t('pePerspOutputSize', { w: this._geoOutDims.w, h: this._geoOutDims.h });
+    }
+    el.textContent = msg;
+  },
+
+  _syncPerspGrid() {
+    const el = document.getElementById('pe-persp-grid');
+    const cb = document.getElementById('pe-persp-grid-toggle');
+    if (el) el.classList.toggle('show', !!(cb && cb.checked));
+  },
+
+  _refreshGeoDims() {
+    if (!this._path) return Promise.resolve();
+    const key = this._geoKey();
+    if (this._geoDimsKey === key && this._geoOutDims) return Promise.resolve();
+    const token = ++this._geoDimsToken;
+    const path = this._path;
+    const edits = {
+      rotation: this._edits.rotation || 0,
+      flip_h: !!this._edits.flip_h,
+      flip_v: !!this._edits.flip_v,
+      rotate_deg: this._readStraightenDeg(),
+      perspective: this._readPerspectiveEdits(),
+    };
+    return window.api.sendCommand('perspective_metrics', { path, edits }).then(r => {
+      if (token !== this._geoDimsToken || path !== this._path) return;
+      if (r && !r.error && r.width) {
+        this._geoOutDims = { w: r.width, h: r.height };
+        this._geoDimsKey = key;
+        this._updatePerspInfo();
+      }
+    }).catch(() => {});
+  },
+
+  _onPerspectiveCommit() {
+    this._geoDimsKey = '';
+    if (this._edits.crop) {
+      this._edits.crop = null;
+      App.toast(t('peCropReset'), 'info');
+    }
+    this._syncPerspUI();
+    this._refreshGeoDims();
+    this._schedulePreview();
+  },
+
+  async _autoVertical() {
+    if (!this._path) return;
+    const btn = document.getElementById('pe-persp-auto');
+    if (btn) btn.disabled = true;
+    try {
+      const r = await window.api.sendCommand('perspective_auto', {
+        path: this._path, edits: this._readEdits(),
+      });
+      if (!r || r.error || !r.ok) {
+        App.toast(t('pePerspAutoFail') + ((r && (r.error || r.message)) || ''), 'warning');
+        return;
+      }
+      const curRot = this._readStraightenDeg();
+      if (r.roll_deg != null && Math.abs(r.roll_deg) >= 0.25) {
+        const nr = Math.max(-10, Math.min(10, curRot + Number(r.roll_deg)));
+        const st = document.getElementById('pe-straighten');
+        if (st) {
+          st.value = Math.round(nr * 10);
+          const l = document.getElementById('pe-straighten-val');
+          if (l) l.textContent = nr.toFixed(1) + '°';
+        }
+      }
+      const v = Math.max(-100, Math.min(100, Math.round(Number(r.vertical) || 0)));
+      const vs = document.getElementById('pe-persp-vertical');
+      if (vs) vs.value = v;
+      if (this._edits.crop) {
+        this._edits.crop = null;
+        App.toast(t('peCropReset'), 'info');
+      }
+      this._geoDimsKey = '';
+      this._syncPerspUI();
+      this._refreshGeoDims();
+      this._schedulePreview();
+      App.toast(t('pePerspAutoOk', {
+        deg: (v / 100 * 25).toFixed(1), lines: r.lines || r.inliers || 0,
+      }), 'success');
+    } catch (e) {
+      App.toast(t('pePerspAutoFail') + (e.message || ''), 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  _resetPerspective() {
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    set('pe-persp-vertical', 0);
+    set('pe-persp-horizontal', 0);
+    set('pe-persp-scale', 100);
+    const ac = document.getElementById('pe-persp-autocrop');
+    if (ac) ac.checked = true;
+    if (this._edits.crop) {
+      this._edits.crop = null;
+      App.toast(t('peCropReset'), 'info');
+    }
+    this._geoDimsKey = '';
+    this._syncPerspUI();
+    this._refreshGeoDims();
+    this._schedulePreview();
+  },
+
   _maskDecoderEdits() {
     const num = id => {
       const el = document.getElementById(id);
@@ -2902,6 +3372,7 @@ const PhotoEdit = {
       flip_v: !!e.flip_v,
       crop: e.crop || null,
       rotate_deg: num('pe-straighten') / 10,
+      perspective: this._readPerspectiveEdits(),
     };
     const od = num('pe-optics-distortion'), ocr = num('pe-optics-ca'),
       ocb = num('pe-optics-ca-b'), ov = num('pe-optics-vig'),
@@ -3065,6 +3536,11 @@ const PhotoEdit = {
     if (['wb-temp', 'wb-tint', 'denoise', 'levels-black', 'levels-white',
          'hsl-hue', 'cg-hue'].includes(name)) return Math.round(d);
     if (name === 'auto-exposure' || name === 'levels-gamma') return Math.round(d * 100);
+    if (name === 'persp-vertical' || name === 'persp-horizontal') {
+      return Math.round(d / 25 * 100);
+    }
+    if (name === 'persp-scale') return Math.round(d * 100);
+    if (name && name.startsWith('wheel-lum')) return Math.round(d * 100);
     return Math.round(d * 10);  // straighten 及其余 ×10 滑杆
   },
 
@@ -3086,6 +3562,8 @@ const PhotoEdit = {
       this._edits.crop = null;
       App.toast(t('peCropReset'), 'info');
     }
+    this._geoDimsKey = '';
+    this._refreshGeoDims();
     this._schedulePreview();
   },
 
@@ -3095,12 +3573,17 @@ const PhotoEdit = {
     if (!w || !h) return null;
     const rot = this._edits.rotation || 0;
     if (rot === 90 || rot === 270) { const tmp = w; w = h; h = tmp; }
-    const rd = ((parseInt(document.getElementById('pe-straighten').value) || 0) / 10) * Math.PI / 180;
+    const rd = this._readStraightenDeg() * Math.PI / 180;
     if (Math.abs(rd) > 1e-6) {  // expand=True 的画布膨胀公式
       const c = Math.abs(Math.cos(rd)), s = Math.abs(Math.sin(rd));
       const nw = w * c + h * s;
       h = w * s + h * c;
       w = nw;
+    }
+    // 透视校准 + 自动裁边会改变输出尺寸：用后端 perspective_metrics 的精确结果
+    if (this._geoOutDims && this._geoDimsKey === this._geoKey()) {
+      w = this._geoOutDims.w;
+      h = this._geoOutDims.h;
     }
     return { w, h };
   },
@@ -3133,7 +3616,12 @@ const PhotoEdit = {
     document.getElementById('pe-crop-bar').classList.remove('hidden');
     document.getElementById('pe-crop-btn').classList.add('pe-active');
     this._syncToolRail('crop');
+    this._cropTouched = false;
     this._initCropRect();
+    // 透视校准/自动裁边会改变裁剪坐标空间：拉一次精确输出尺寸后重算裁剪框
+    this._refreshGeoDims().then(() => {
+      if (this._cropMode && !this._cropTouched) this._initCropRect();
+    });
   },
 
   _exitCrop(discard) {
@@ -3205,6 +3693,7 @@ const PhotoEdit = {
 
   _onCropPointerDown(e) {
     if (!this._cropMode) return;
+    this._cropTouched = true;
     e.preventDefault();
     e.stopPropagation();
     const layer = e.currentTarget;
@@ -3254,7 +3743,8 @@ const PhotoEdit = {
     document.addEventListener('pointerup', up);
   },
 
-  _applyCrop() {
+  async _applyCrop() {
+    await this._refreshGeoDims();
     const eff = this._effDims();
     const layer = document.getElementById('pe-crop-layer');
     const R = layer.getBoundingClientRect();
@@ -3894,10 +4384,13 @@ const PhotoEdit = {
 
   _copyEdits() {
     const e = this._readEdits();
-    // 单张照片专属键不随剪贴板传播
+    // 单张照片专属键不随剪贴板传播（粘贴时仍可按字段分组选择）
     delete e.crop;
     delete e.spots;
     delete e.redeye;
+    delete e.masks;
+    delete e.auto_tone;
+    delete e.wb_reference;
     PhotoEdit._clipboard = e;
     App.toast(t('peEditsCopied'), 'success');
   },
@@ -4524,7 +5017,7 @@ const PhotoEdit = {
     this._schedulePreview();
   },
 
-  // ── 批量同步编辑: 当前编辑应用到本列表全部照片 ──
+  // ── 批量同步编辑: 当前编辑的所选字段应用到已选照片 ──
 
   async _batchApply() {
     if (!this._path) return;
@@ -4534,12 +5027,23 @@ const PhotoEdit = {
       App.toast(t('peBatchNoSelection'), 'warn');
       return;
     }
-    const confirmed = await Modal.showConfirm(
-      t('peBatchTitle'),
-      t('peBatchMsgSel', { count: paths.length })
-    );
-    if (!confirmed) return;
-    const edits = this._readEdits();
+    // 0.12.0：字段级选择，默认只复制调色；裁剪/污点/蒙版/AI 定调快照
+    // 等单张专属数据必须显式勾选才会复制（后端另有同样的白名单防护）。
+    const groups = (typeof BatchFields !== 'undefined')
+      ? await BatchFields.pick({
+        title: t('bfBatchApplyTitle', { count: paths.length }),
+        description: t('peBatchMsgSel', { count: paths.length }),
+        confirmText: t('bfApply'),
+      })
+      : ['tone'];
+    if (!groups) return;
+    const edits = (typeof BatchFields !== 'undefined')
+      ? BatchFields.filterEdits(this._readEdits(), groups)
+      : this._readEdits();
+    if (!Object.keys(edits).length) {
+      App.toast(t('bfNothingToApply'), 'warning');
+      return;
+    }
     const previous = {};
     const taskId = 'batchapply-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
     const act = (typeof Activity !== 'undefined')
@@ -4556,7 +5060,9 @@ const PhotoEdit = {
           previous[p] = (r && r.edits) ? r.edits : {};
         } catch (_) { previous[p] = {}; }
       }));
-      const r = await window.api.sendCommand('batch_apply_edits', { paths, edits, task_id: taskId });
+      const r = await window.api.sendCommand('batch_apply_edits', {
+        paths, edits, fields: groups, task_id: taskId,
+      });
       if (r && r.error) throw new Error(r.error);
       const fail = r.failed || 0;
       if (r.cancelled) {
@@ -4935,6 +5441,18 @@ const PhotoEdit = {
         if (Object.keys(g).length) out[k] = g;
         return;
       }
+      if (k === 'color_wheels' && typeof v === 'object') {
+        const g = {};
+        Object.entries(v).forEach(([zone, tr]) => {
+          if (!Array.isArray(tr) || tr.length < 2) return;
+          const s = r3((tr[1] || 0) * amt), l = r3((tr[2] || 0) * amt);
+          if (Math.abs(s) > 1e-3 || Math.abs(l) > 1e-3) {
+            g[zone] = [tr[0] || 0, s, l];
+          }
+        });
+        if (Object.keys(g).length) out[k] = g;
+        return;
+      }
       if (k === 'masks' && Array.isArray(v)) {
         const ms = v.map(m => {
           const adjustments = {};
@@ -5144,7 +5662,8 @@ const PhotoEdit = {
       flip_h: !!this._edits.flip_h,
       flip_v: !!this._edits.flip_v,
       crop: this._edits.crop || null,
-      rotate_deg: (parseInt(document.getElementById('pe-straighten').value) || 0) / 10,
+      rotate_deg: this._readStraightenDeg(),
+      perspective: this._readPerspectiveEdits(),
     };
   },
 
@@ -5156,7 +5675,7 @@ const PhotoEdit = {
     try {
       const pe = this._readEdits();
       // 单张照片专属键不进预设（几何键应用时本就被保留覆盖）
-      ['crop', 'spots', 'redeye', 'rotation', 'flip_h', 'flip_v', 'rotate_deg']
+      ['crop', 'spots', 'redeye', 'rotation', 'flip_h', 'flip_v', 'rotate_deg', 'perspective']
         .forEach(k => delete pe[k]);
       const r = await window.api.sendCommand('save_editor_preset', {
         name: name.trim(), edits: pe, path: this._path,

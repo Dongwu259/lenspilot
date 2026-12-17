@@ -83,7 +83,7 @@ const Catalog = {
     $('cat-load-more-btn').addEventListener('click', () => this.loadPhotos(false));
     $('cat-open-editor').addEventListener('click', () => {
       const item = this._singleItem();
-      if (item) PhotoEdit.open(item.path);
+      if (item) this._openEditorFor(item);
     });
     $('cat-sync-xmp').addEventListener('click', () => this._syncFromXmp());
     $('cat-bulk-collection').addEventListener('click', () => this.addBulkToCollection());
@@ -132,7 +132,7 @@ const Catalog = {
       const card = e.target.closest('.cat-card');
       if (!card) return;
       const item = this.items[Number(card.dataset.index)];
-      if (item) PhotoEdit.open(item.path);
+      if (item) this._openEditorFor(item);
     });
     grid.addEventListener('contextmenu', (e) => this._showContextMenu(e));
     const wrap = $('cat-grid-wrap');
@@ -709,7 +709,7 @@ const Catalog = {
         const mid = Number(btn.dataset.id);
         if (mid === Number(it.id)) return;
         const m = members.find(x => Number(x.id) === mid);
-        if (m) PhotoEdit.open(m.path);
+        if (m) this._openEditorFor(it, m.path, [m.path]);
       });
     });
   },
@@ -754,6 +754,35 @@ const Catalog = {
       ext: (it.ext || '').replace('.', ''), source: 'catalog',
     })), { source: 'catalog', selection: items.map(it => it.path) });
     App.setPage('photo-edit');
+  },
+
+  /**
+   * 0.12.0：从目录打开编辑器时，把目录当前列表与选中集一并带入工作台，
+   * 避免 filmstrip 是旧批次、批量作用域停留在上一批选择。
+   */
+  _openEditorFor(item, targetPath, selectionPaths) {
+    if (!item && !targetPath) return;
+    const target = targetPath || item.path;
+    if (!target || typeof PhotoEdit === 'undefined') return;
+    const picked = selectionPaths || this._selectedItems().map(it => it.path);
+    const sel = (picked && picked.length) ? picked.slice() : [target];
+    if (!sel.includes(target)) sel.push(target);
+    let list = (this.items || []).map(it => ({
+      path: it.path,
+      name: it.name || (it.path || '').split(/[\\/]/).pop(),
+      ext: (it.ext || '').replace('.', ''),
+      thumb: it.thumb || '',
+      source: 'catalog',
+    }));
+    if (!list.some(x => x.path === target)) {
+      const name = target.split(/[\\/]/).pop() || target;
+      list = [{ path: target, name, ext: (name.split('.').pop() || '').toLowerCase(), thumb: '', source: 'catalog' }, ...list];
+    }
+    if (typeof Workbench !== 'undefined') {
+      Workbench.setPhotos(list, { source: 'catalog', active: target, selection: sel });
+    }
+    const index = Math.max(0, list.findIndex(x => x.path === target));
+    PhotoEdit.open(target, { fileList: list, index });
   },
 
   sendToCull() {
@@ -842,7 +871,11 @@ const Catalog = {
       files: this.items.map(it => ({ path: it.path, name: it.name, thumb: it.thumb || '' })),
       index,
       mode: 'local',
-      onEdit: (f) => { PhotoLightbox.close(); PhotoEdit.open(f.path); },
+      onEdit: (f) => {
+        PhotoLightbox.close();
+        const it = this.items.find(x => x.path === f.path);
+        this._openEditorFor(it || { path: f.path, name: f.name || '' }, f.path);
+      },
     });
   },
 
@@ -852,6 +885,7 @@ const Catalog = {
     const name = await Modal.showInput(t('catRename'),
       t('catRenamePrompt', { name: item.name }), item.name);
     if (!name || name === item.name) return;
+    const oldName = item.name;
     try {
       const r = await window.api.sendCommand('catalog_rename_photo',
         { photo_id: item.id, new_name: name });
@@ -870,6 +904,17 @@ const Catalog = {
       App.toast(t('catRenamed', { name }), 'success');
       if (r.errors && r.errors.length) {
         App.toast(t('catSaveFailed') + ': ' + r.errors[0].error, 'warning');
+      }
+      if (typeof App !== 'undefined' && App.pushUndo) {
+        const pid = (r.photo && r.photo.id) || item.id;
+        App.pushUndo(t('catRenameUndo', { name: oldName }), async () => {
+          try {
+            await window.api.sendCommand('catalog_rename_photo',
+              { photo_id: pid, new_name: oldName });
+          } catch (_) { /* best effort */ }
+          await this.loadPhotos(true);
+          this.loadKeywords();
+        });
       }
     } catch (e) {
       App.toast(t('catRenameFailed') + ': ' + e.message, 'error');
@@ -936,7 +981,7 @@ const Catalog = {
       const item = this.items[this._ctxIndex];
       if (!item) return;
       if (act === 'preview') this.previewSelected();
-      else if (act === 'edit') PhotoEdit.open(item.path);
+      else if (act === 'edit') this._openEditorFor(item);
       else if (act === 'rename') this.renameSelected();
       else if (act === 'reveal') window.api.showItemInFolder(item.path);
       else if (act === 'delete') this.deleteSelected();
@@ -1074,9 +1119,41 @@ const Catalog = {
 
   // ── 元数据修改 ────────────────────────────────────────────────────────
 
+  /** 0.12.0：修图页/工作台打星后同步回目录（含 XMP；不在目录中的路径忽略）。 */
+  async syncRatingByPath(path, rating) {
+    if (!path) return;
+    try {
+      const r = await window.api.sendCommand('catalog_set_meta', {
+        paths: [path], rating: Math.max(0, Math.min(5, Number(rating) || 0)),
+      });
+      const updated = r && r.items ? r.items : [];
+      if (updated.length) {
+        const byId = new Map(updated.map(it => [it.id, it]));
+        this.items = this.items.map(it => {
+          const u = byId.get(it.id);
+          return u ? Object.assign(it, u) : it;
+        });
+        if (this._inited && App.currentPage === 'catalog') {
+          const wrap = this._$('cat-grid-wrap');
+          const st = wrap ? wrap.scrollTop : 0;
+          this._renderGrid();
+          if (wrap) wrap.scrollTop = st;
+          this._renderSelection();
+        }
+      }
+    } catch (_) { /* best effort */ }
+  },
+
   async _applyMeta(patch) {
     const ids = [...this.selected];
     if (!ids.length) return;
+    const before = this._selectedItems().map(it => ({
+      id: it.id,
+      rating: it.rating || 0,
+      label: it.label || '',
+      flag: it.flag || 0,
+      keywords: Array.isArray(it.keywords) ? it.keywords.slice() : [],
+    }));
     try {
       const r = await window.api.sendCommand('catalog_set_meta',
         Object.assign({ photo_ids: ids }, patch));
@@ -1096,6 +1173,24 @@ const Catalog = {
       this._renderSelection();
       if (r.errors && r.errors.length) {
         App.toast(t('catSaveFailed') + ': ' + r.errors[0].error, 'warning');
+      }
+      // 0.12.0：目录元数据修改可撤销（恢复每张的旧 rating/label/flag/keywords）
+      if ((r.updated || 0) > 0 && before.length && typeof App !== 'undefined' && App.pushUndo) {
+        App.pushUndo(t('catMetaUndo', { count: before.length }), async () => {
+          for (const b of before) {
+            try {
+              await window.api.sendCommand('catalog_set_meta', {
+                photo_id: b.id, rating: b.rating, label: b.label,
+                flag: b.flag, keywords: b.keywords,
+              });
+            } catch (_) { /* best effort */ }
+          }
+          const selIds = [...this.selected];
+          await this.loadPhotos(true);
+          selIds.forEach(id => this.selected.add(id));
+          this._syncSelection();
+          this._syncWorkbenchRatings(this._selectedItems());
+        });
       }
     } catch (e) {
       App.toast(t('catSaveFailed') + ': ' + e.message, 'error');
@@ -1164,6 +1259,24 @@ const Catalog = {
       }
       this._renderInspectorCollections(item);
       this.loadCollections();
+      if (typeof App !== 'undefined' && App.pushUndo) {
+        App.pushUndo(t('catCollectionUndo', { count: ids.length }), async () => {
+          try {
+            if (inCol) {
+              await window.api.sendCommand('catalog_collection_add',
+                { collection_id: colId, photo_ids: ids });
+            } else {
+              await window.api.sendCommand('catalog_collection_remove',
+                { collection_id: colId, photo_ids: ids });
+            }
+          } catch (_) { /* best effort */ }
+          const selIds = [...this.selected];
+          await this.loadPhotos(true);
+          selIds.forEach(id => this.selected.add(id));
+          this._syncSelection();
+          this.loadCollections();
+        });
+      }
     } catch (e) {
       App.toast(t('catSaveFailed') + ': ' + e.message, 'error');
     }
@@ -1181,9 +1294,23 @@ const Catalog = {
         col = r.collection;
         await this.loadCollections();
       }
+      const ids = sel.map(it => it.id);
       await window.api.sendCommand('catalog_collection_add',
-        { collection_id: col.id, photo_ids: sel.map(it => it.id) });
+        { collection_id: col.id, photo_ids: ids });
       App.toast(t('catAddedToCollection', { name: col.name }), 'success');
+      if (typeof App !== 'undefined' && App.pushUndo) {
+        App.pushUndo(t('catCollectionUndo', { count: ids.length }), async () => {
+          try {
+            await window.api.sendCommand('catalog_collection_remove',
+              { collection_id: col.id, photo_ids: ids });
+          } catch (_) { /* best effort */ }
+          const selIds = [...this.selected];
+          await this.loadPhotos(true);
+          selIds.forEach(id => this.selected.add(id));
+          this._syncSelection();
+          this.loadCollections();
+        });
+      }
     } catch (e) {
       App.toast(t('catSaveFailed') + ': ' + e.message, 'error');
     }
@@ -1206,26 +1333,89 @@ const Catalog = {
   },
 
   async addRoot() {
-    const dir = await window.api.selectFolder();
-    if (!dir) return;
-    this._startImportUI();
+    let dirs = [];
     try {
-      const r = await window.api.sendCommand('catalog_add_root',
-        { path: dir, seed_ratings: this._seedRatings(dir) });
-      this.rootId = r.root_id;
-      this.folder = '';
-      this.collectionId = null;
-      this.smartId = null;
-      this.keywordFilter = '';
-      this._endImportUI();
-      await this.refreshAll();
-      App.toast(r.canceled ? t('catImportCanceled')
-        : t('catImportDone', { added: r.added, updated: r.updated }),
-        r.canceled ? 'warning' : 'success');
-    } catch (e) {
-      this._endImportUI();
-      App.toast(t('catAddFailed') + ': ' + e.message, 'error');
+      dirs = (window.api.selectFolders ? await window.api.selectFolders()
+        : [await window.api.selectFolder()].filter(Boolean)) || [];
+    } catch (_) { dirs = []; }
+    dirs = dirs.filter(Boolean);
+    if (!dirs.length) return;
+    if (typeof App !== 'undefined' && App.addRecentFolders) App.addRecentFolders(dirs);
+    this.quickImportFolders(dirs);
+  },
+
+  /**
+   * 0.12.0 快捷导入：多文件夹队列 + fast 两阶段。
+   * 第一文件夹立即选中并显示网格（最小行），EXIF/XMP 后台补全完成后刷新；
+   * 后台锁定期间队列串行，不并发触发导入锁。
+   */
+  quickImportFolders(folders) {
+    const list = (Array.isArray(folders) ? folders : [folders])
+      .filter(x => typeof x === 'string' && x.trim());
+    if (!list.length) return;
+    this._importQueue = list.map(p => ({ path: p, seed_ratings: this._seedRatings(p) }));
+    this._importBusy = false;
+    this._importFirstRootSet = false;
+    this._startImportUI();
+    this._runNextImport();
+  },
+
+  async _runNextImport() {
+    if (this._importBusy) return;
+    if (!this._importQueue || !this._importQueue.length) {
+      if (this._importing) this._endImportUI();
+      return;
     }
+    const job = this._importQueue.shift();
+    this._importBusy = true;
+    this._importCmdPending = true;
+    this._importDoneSeen = false;
+    try {
+      const r = await window.api.sendCommand('catalog_add_root', {
+        path: job.path, seed_ratings: job.seed_ratings, fast: true,
+      });
+      this._importCmdPending = false;
+      if (r && r.error) throw new Error(r.error);
+      if (!this._importFirstRootSet) {
+        this._importFirstRootSet = true;
+        this.rootId = r.root_id;
+        this.folder = r.folder || '';
+        this.collectionId = null;
+        this.smartId = null;
+        this.keywordFilter = '';
+        this._saveState();
+        await this.refreshAll();
+        if (r.nested) {
+          App.toast(t('catNestedLocated', { path: r.path }), 'info');
+        } else {
+          App.toast(t('catImportQueued', { added: r.added || 0, pending: r.pending || 0 }), 'success');
+        }
+      }
+      if (!r.enriching) {
+        // 已同步收尾（无待补全文件）：继续下一项
+        this._importBusy = false;
+        this._onImportBatchDone();
+      } else if (this._importDoneSeen) {
+        // 后台补全在响应返回前已结束（极快目录）：事件先记了 doneSeen
+        this._importDoneSeen = false;
+        this._importBusy = false;
+        this._onImportBatchDone();
+      }
+      // enriching=true 时等 catalog_import_done 事件清 busy 并继续队列
+    } catch (e) {
+      this._importCmdPending = false;
+      this._importBusy = false;
+      App.toast(t('catAddFailed') + ': ' + e.message, 'error');
+      this._runNextImport();
+    }
+  },
+
+  _onImportBatchDone() {
+    this._dirty = true;
+    this.loadRoots();
+    this.loadKeywords();
+    if (App.currentPage === 'catalog' && this._entered) this.loadPhotos(true);
+    this._runNextImport();
   },
 
   async rescanRoot(rootId) {
@@ -1309,6 +1499,7 @@ const Catalog = {
   },
 
   async cancelImport() {
+    this._importQueue = [];
     try { await window.api.sendCommand('catalog_cancel_import', {}); } catch (_) {}
     const txt = this._$('cat-import-text');
     if (txt) txt.textContent = t('catImportCanceled');
@@ -1346,7 +1537,17 @@ const Catalog = {
   handleEvent(name, data) {
     if (name === 'catalog_import_progress') {
       const txt = this._$('cat-import-text');
-      if (data && data.phase === 'scan') {
+      if (!data) return;
+      if (data.phase === 'list') {
+        const total = data.total || 0;
+        if (txt) txt.textContent = t('catImportListing', { total });
+        this._setImportProgress(total ? 5 : 0, total ? String(total) : '');
+      } else if (data.phase === 'enrich') {
+        const done = data.done || 0, total = data.total || 0;
+        if (txt) txt.textContent = t('catImportEnriching', { done, total });
+        const pct = total ? 10 + (done / total) * 90 : 100;
+        this._setImportProgress(pct, total ? `${done}/${total}` : '');
+      } else if (data.phase === 'scan') {
         const done = data.done || 0, total = data.total || 0;
         if (txt) txt.textContent = t('catImportProgress', { done, total });
         const pct = total ? (done / total) * 100 : 0;
@@ -1368,10 +1569,10 @@ const Catalog = {
       return;
     }
     if (name === 'catalog_import_done') {
-      this._endImportUI();
-      this._dirty = true;
-      this.loadRoots();
-      this.loadKeywords();
+      if (!this._importing) { this._dirty = true; return; }
+      if (this._importCmdPending) { this._importDoneSeen = true; return; }
+      this._importBusy = false;
+      this._onImportBatchDone();
     }
   },
 

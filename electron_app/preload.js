@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   // ── Platform info (for OS-specific UI, e.g. titlebar) ──
@@ -27,6 +27,15 @@ contextBridge.exposeInMainWorld('api', {
 
   // ── Native Dialogs ──
   selectFolder: () => ipcRenderer.invoke('select-folder'),
+
+  selectFolders: () => ipcRenderer.invoke('select-folders'),
+
+  // Electron 32+ removed File.path in renderer; webUtils is the supported way
+  getPathForFile: (file) => {
+    try { return webUtils.getPathForFile(file) || ''; } catch (_) { return ''; }
+  },
+
+  inspectPaths: (paths) => ipcRenderer.invoke('inspect-paths', paths),
 
   selectFiles: (opts) => ipcRenderer.invoke('select-files', opts),
 

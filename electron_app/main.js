@@ -229,6 +229,29 @@ ipcMain.handle('select-folder', async () => {
   return result.canceled ? null : result.filePaths[0];
 });
 
+// Multi-folder selection dialog (0.12.0 快捷导入)
+ipcMain.handle('select-folders', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openDirectory', 'multiSelections', 'createDirectory'],
+  });
+  return result.canceled ? [] : result.filePaths;
+});
+
+// Inspect dropped paths: {path, isDir, dir} (0.12.0 拖拽导入)
+ipcMain.handle('inspect-paths', async (_, paths) => {
+  const out = [];
+  for (const p of Array.isArray(paths) ? paths : []) {
+    if (typeof p !== 'string' || !p) continue;
+    try {
+      const st = fs.statSync(p);
+      out.push({ path: p, isDir: st.isDirectory(), dir: st.isDirectory() ? p : path.dirname(p) });
+    } catch (_) {
+      out.push({ path: p, isDir: false, dir: path.dirname(p), missing: true });
+    }
+  }
+  return out;
+});
+
 // File selection dialog (multi-select for images)
 ipcMain.handle('select-files', async (_, opts) => {
   // opts may be a filters array or { filters }; fall back to default image filters
@@ -453,7 +476,10 @@ const ALLOWED_COMMANDS = new Set([
   'search_photos',  // P1-1 字段搜索（search_query.py，LightCraft 式 query 语法）
   'segment_model_status', 'segment_warmup',  // P5 主体分割模型（segment_models.py）
   'vcopy_list', 'vcopy_create', 'vcopy_apply', 'vcopy_delete',  // P6-1 命名版本（edit_versions.py）
-  'merge_hdr', 'merge_panorama',  // P6-2 HDR/全景（photo_merge.py）
+  'merge_hdr', 'merge_hdr_preview', 'merge_hdr_batch', 'detect_bracket_groups',  // 0.12.0 合成工作区（hdr_merge.py）
+  'stack_photos', 'stack_preview',  // 0.12.0 RAW/照片堆栈（stack_merge.py）
+  'merge_panorama',  // P6-2 全景（photo_merge.py）
+  'perspective_metrics', 'perspective_auto',  // 0.12.0 透视校准（perspective_fix.py）
   'read_dng_lens_profile',  // P6-4 DNG 内嵌镜头档案（dng_lens.py）
   'reference_suggest_params',  // 参考匹配反向拟合（reference_match.py）
   'memory_record', 'memory_median', 'memory_rerank', 'memory_status',  // JitRL 个性化记忆层（edit_memory.py）
