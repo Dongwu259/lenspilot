@@ -1,6 +1,6 @@
 # LensPilot 0.12.1 进度 / 交接
 
-- 日期：2026-12-17
+- 日期：2026-12-18
 - 目标：修复 `docs/0.12.0/ACCEPTANCE_REPORT.md` 的 F1–F6 体验问题；打包 0.12.1；用 0.12.1 重拍商店中英文截图 10 张；宣传片重制交给独立子代理（方案 `D:\lenspilot-release\promo-video-plan-v3.md`）。
 
 ## 已完成代码修复
@@ -20,7 +20,21 @@
 - 新增 `smoke_test/test_0121_ui.js`（Electron 渲染层）：F1–F6 共 37 项全部通过。
 - `smoke_test/test_renderer.js`：26 项通过（已在首启自动引导后关闭，避免误挡模型预加载）。
 - `test_update_download.js` 29 项通过；`test_batch_fields_js.mjs` 18 项通过；`test_p3_preset_scale.mjs` 通过；i18n 453 项通过；`test_command_consistency.py` 0 failure（71 命令）；`test_p0_upgrade.py` 通过。
-- 待补：0.12.1 打包版 CPU/GPU 后端校验（18 项 ×2）、真机 CDP 验收（F1–F6 + 原验收 stage1/3/4/7 回归）、MSIX 校验。
+- 打包版真机验证 `D:\lenspilot-release\verify_0121_ui.js`（0.12.1 最终 CPU win-unpacked，真实后端 + CDP）：**18/18 PASS**（版本 0.12.1、本地首启引导、跳过引导自动 ONNX 加载且无选择框、登录弹窗按钮/Esc/遮罩关闭、模型下载小卡片+后台下载+chip、Toast top=88 且穿透、撤销链接可点、html lang、开始筛选禁用、0 console 错误）。
+- 打包版后端校验 `D:\lenspilot-release\tmp\verify_phase012_bundle.py`（最终 CPU service.exe）：**18 passed, 0 failed**（71 命令、HDR 10-bit、堆栈、透视 8.1°、color_wheels、打包后服务正常）。
+- MSIX 校验：`LensPilot_0.12.1.0_x64.msix` Manifest Version=`0.12.1.0`、Identity=`8DBD4893.Lenspilot`、DisplayName=`Lenspilot灵摄`、Windows.Desktop；`resources/app.asar` 内 version=0.12.1、style.css 含 `top:88px`、model-dl-card；无 `win-unpacked/data` 残留（168 个 data 条目均为 cv2 数据文件）。CPU/MSIX 均从 clean CPU backend 重建；GPU 安装包构建日志无 `win-unpacked\data` 条目（10,145 条压缩记录）。
+
+## 构建产物（最终，全部包含 top:88px 最终源码）
+
+| 产物 | 大小 | SHA-256 |
+|---|---:|---|
+| `D:\lenspilot\package\LensPilot-Win-CPU-Setup-0.12.1.exe` | 345,613,328 | `f347f32656908f8c4e71670ff9043a9b10e3cc323aefcaa13a5f8e5de15aaa63` |
+| `D:\lenspilot\package\LensPilot-Win-GPU-Setup-0.12.1.exe` | 2,059,345,711 | `cd8a5ff40503b236bad4ac767b2ce99458fd3d818096624d2e4c7198f041e642` |
+| `D:\lenspilot\package\LensPilot_0.12.1.0_x64.msix` | 499,901,971 | （商店上传用，未签名） |
+
+- 说明：GPU 安装包 0.12.1 为 ~2.1GB（比 0.12.0 的 ~1.7GB 大，因 GPU 构建重建并包含完整 CUDA llama-server 运行时；`update_site.py` 已按实际大小写入官网，`release-notes-v0.12.1.md` 已改为约 2.1GB）。
+- 为腾出 D 盘空间，旧版本 0.9.0/0.9.1/0.9.2/0.10.0/0.11.0 安装包与 MSIX 已移动到 `E:\lenspilot-archive\package\`（未删除）；0.12.0/0.12.1 保留在 `D:\lenspilot\package\`。
+- 构建提速：GPU 构建完成后，CPU/MSIX 使用从 0.12.1 MSIX 提取的同一 CPU backend（`E:\lenspilot-archive\cpu_service_0121`）+ clean-before-build + `npm run build` + iscc + `build-win-store.bat` 重建，确保三件套都是最终源码与干净 CPU 后端。
 
 ## 版本与文档
 
@@ -28,16 +42,27 @@
 - `docs/0.12.1/CHANGELOG.md`、`D:\lenspilot-release\release-notes-v0.12.1.md` 已写。
 - `electron_app/packaging/store-assets/listing.md` 已更新为 v0.12.1（简短说明/完整描述/20 功能保持 0.12 新功能；更新说明合并 0.12.0 功能 + 0.12.1 修复；MSIX 操作步骤改为 `LensPilot_0.12.1.0_x64.msix`；截图章节改为 v0.12.1 使用 0.12.1 修复版重拍）。
 - `D:\lenspilot-release\publish.py` 已改 TAG/资产/标题 v0.12.1；`update_site.py` 已改 VER/PREV 0.12.1/0.12.0 及 0.12.1 修复版 changelog 条目。
-- 构建脚本 `D:\lenspilot-release\build-all.bat` 已启动 0.12.1 三件套构建（CPU → MSIX → GPU）。
+- 构建脚本 `D:\lenspilot-release\build-all.bat` 已完成 0.12.1 三件套构建（CPU → MSIX → GPU），随后按最终源码重建 CPU + MSIX。
 
-## 构建注意（重要）
+## 商店截图（已完成）
 
-- 构建过程中发现 F3 的 `top:44px` 仍会视觉覆盖导航栏（标题栏 32 + 导航栏 48 = 80），已将 CSS 改为 `top:88px`。CPU 安装包与 MSIX 在改动前已完成，**GPU 阶段会按新源码重建 app.asar/GPU 安装包；构建结束后必须重跑 `build-win-cpu.bat` 再跑 `build-win-store.bat`**，确保 CPU 安装包、MSIX、GPU 安装包三件套都包含 `top:88px` 的最终源码。最后核对 `app.asar` 内 style.css 或版本号与构建时间。
+- 脚本：`D:\lenspilot-release\store_shots_0121.js`（使用 `tmp/store_shots_0121/cdp.js`，Electron CDP `Emulation.setDeviceMetricsOverride` 固定 1920×1080）。
+- 输出：`D:\lenspilot-release\tmp\store_shots_0121\screenshots_zh\` 与 `screenshots_en\`，各 10 张 PNG 1920×1080（约 50KB–1.1MB），文件名与 `listing.md` 截图清单一致：
+  `01_catalog.png`、`02_retouch_batch.png`、`03_color_wheels.png`、`04_perspective.png`、`05_hdr_compose.png`、`06_stack_compose.png`、`07_ai_cull_heat.png`、`08_editor_compare.png`、`09_mask_sky.png`、`10_batch_export.png`。
+- 素材：`tmp/store_shots_0121/assets/`（24 张 demo 照片含 color/sky/building/portrait；HDR 3 张 `hdr_demo/lake-2ev.jpg|lake_0ev.jpg|lake+2ev.jpg`；堆栈 5 张 `stack_demo/stack_0..4.jpg`；建筑图由真实 demo 照片施加受控透视生成，用于自动垂直演示）。
+- 拍摄时避开了首启引导/模型下载/登录弹窗/toast；08/09 关闭了透视图层网格与 AI 卡片残留；中英文界面全量切换；console 错误 0。
+- 截图使用 0.12.1 修复版（GPU 包 UI 与 CPU 商店包同源；脚本运行于 0.12.1 win-unpacked）。
+
+## 发布
+
+- GitHub Release v0.12.1：`python publish.py` 已启动（TAG v0.12.1，release notes `D:\lenspilot-release\release-notes-v0.12.1.md`，状态见 `logs/publish_0121.log`）。
+- 官网 `update_site.py` 已适配当前官网尺寸文本（0.12.0 时写入的 `~346MB`）并 dry-run 通过；待 Release 发布后 `--apply` + `deploy-client.py`。
+- 微软商店：`D:\lenspilot\package\LensPilot_0.12.1.0_x64.msix` 已就绪（未签名），文案/截图见 `listing.md`，待用户手动在 Partner Center 上传提交。
+- 宣传片：已派发独立 general-purpose 子代理按 `promo-video-plan-v3.md` 重拍（使用 0.12.1 修复版 + 现有 `E:\flybh\lenspilot_promo` 工作区，结果待回）。
 
 ## 待办
 
-1. 等构建结束，重跑 CPU + MSIX（保证三件套为新 CSS），校验产物大小/哈希/MSIX identity，执行打包版后端校验。
-2. 用 0.12.1 修复版重跑真机验收（`D:\lenspilot-release\verify_0121_ui.js` 待写/或复用 acceptance stage + 新测试）并更新验收记录。
-3. 用 `D:\lenspilot-release\store_shots_0121.js` 重拍 zh/en 各 10 张 1920×1080 截图（脚本已写好、素材已生成在 `tmp/store_shots_0121/assets/`；待 0.12.1 GPU 包完成后运行并逐张检查）。
-4. 派发独立子代理按 `D:\lenspilot-release\promo-video-plan-v3.md` 重拍宣传片（使用 0.12.1 修复版、现有 `E:\flybh\lenspilot_promo` 工作区）。
-5. GitHub Release v0.12.1（`publish.py`）、官网 `update_site.py --apply` + deploy-client、更新 memory/最终汇报。
+1. 等待 GitHub Release v0.12.1 上传/发布完成并验证公开下载 200。
+2. 官网 `update_site.py --apply`（日期 2026-12-18）→ `python deploy-client.py` → 验证 production `version.json` = 0.12.1。
+3. 等待视频子代理完成，检查成片与报告。
+4. 最终 commit 文档/listing 改动，更新 memory，向用户汇报（含商店上传指引）。

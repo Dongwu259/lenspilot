@@ -326,15 +326,15 @@ Bundled third-party open-source components remain under their respective license
 | 1 | `01_catalog.png` | 素材库：新顶部导航（含修图/合成）+ 24 张网格 + 文件夹树 + 检查器（星级/色标/关键词/EXIF） |
 | 2 | `02_retouch_batch.png` | 修图工作区：批次网格 + 多选工具栏（粘贴编辑/AI 定调/标记导出/撤销记录） |
 | 3 | `03_color_wheels.png` | 编辑器：2×2 四色轮（阴影/中间调/高光/Offset）+ 八色混色器（彩色 demo 图） |
-| 4 | `04_perspective.png` | 编辑器：建筑透视校准「自动垂直」+ 构图网格（建筑 demo 图） |
+| 4 | `04_perspective.png` | 编辑器：建筑/廊柱透视校准「自动垂直」+ 构图网格（建筑 demo 图） |
 | 5 | `05_hdr_compose.png` | 合成页 HDR：包围曝光分组卡片 + 预览信息 + 结果卡片 |
 | 6 | `06_stack_compose.png` | 合成页 RAW 堆栈：模式选择 + 候选 + 预览/结果（16-bit TIFF + JPEG） |
-| 7 | `07_ai_cull_heat.png` | AI 选片：评分完成、分数直方图、精选阈值、热力图（GPU 版录制） |
+| 7 | `07_ai_cull_heat.png` | AI 选片：评分完成、分数直方图、精选阈值、热力图（0.12.1 修复版录制） |
 | 8 | `08_editor_compare.png` | 编辑器：AI 定调前后同屏对比拉幕 + 参数面板 |
 | 9 | `09_mask_sky.png` | 编辑器：天空蒙版 + 蒙版强度/调整面板 |
-| 10 | `10_batch_export.png` | 批量导出：导出标记 + 星级筛选 + 格式/质量/尺寸/色彩空间/水印 |
+| 10 | `10_batch_export.png` | 批量导出：导出标记汇总 +「仅已标记」/最低星级筛选 + 待导出列表与导出设置入口 |
 
-- 拍摄要点：先清空/隔离 userdata 或预置模型，跳过首启引导；避免 toast 刚出现时截图（0.12.1 会修 toast，但商店截图中不要出现遮挡）；HDR 需要 3 张不同曝光 demo 图、堆栈 5 张同机位 demo 图、透视需要建筑竖线明显的 demo 图、色轮需要高饱和彩色 demo 图。
+- 拍摄要点：先清空/隔离 data 或预置模型，跳过首启引导；避免 toast 刚出现时截图（0.12.1 已把 toast 移到导航栏下方并点击穿透，但商店截图中不要出现遮挡）；HDR 需要 3 张不同曝光 demo 图、堆栈 5 张同机位 demo 图、透视需要建筑竖线明显的 demo 图、色轮需要高饱和彩色 demo 图。
 - 截图顺序按「素材库 → 修图工作区 → 四色轮 → 透视 → HDR → 堆栈 → AI 选片 → 前后对比 → 蒙版 → 导出」，把 0.12.0 新功能放在前 6 张。
 
 ## 常见审核风险预案

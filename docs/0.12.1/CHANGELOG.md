@@ -1,6 +1,6 @@
 # LensPilot 0.12.1 更新说明
 
-> 发布日期：2026-12-17
+> 发布日期：2026-12-18
 > 本版本修复 0.12.0 独立首次使用验收发现的体验问题，并包含 0.12.0 全部新功能（10-bit HDR 包围合成、RAW/照片堆栈、四色轮与混色器、透视校准、批量工作流改进）。
 
 ## 修复（首次使用与交互体验）
@@ -37,4 +37,5 @@
 
 - 新增 `smoke_test/test_0121_ui.js`（Electron 渲染层回归，覆盖 F1–F6 共 37 项）全部通过。
 - 既有渲染层 `test_renderer.js`（26 项）、更新下载器 `test_update_download.js`（29 项）、批量字段 JS（18 项）、预设缩放、i18n 453 key × 三语、命令一致性（71 命令）、`test_p0_upgrade.py` 等回归通过。
-- 0.12.1 打包版将重新执行 CPU/GPU 后端校验、商店 MSIX 校验与真机 CDP 走查（F1–F6）；并用 0.12.1 修复版重拍商店中英文截图 10 张。
+- 0.12.1 打包版真机 CDP 验证 18/18 通过（`verify_0121_ui.js`）；打包版后端校验 18/18 通过（`verify_phase012_bundle.py`）；MSIX `LensPilot_0.12.1.0_x64.msix` 清单/版本/app.asar 已核对。
+- 用 0.12.1 修复版重拍商店中英文各 10 张 1920×1080 截图（`D:\lenspilot-release\tmp\store_shots_0121\screenshots_{zh,en}\`）。
