@@ -55,14 +55,13 @@
 
 ## 发布
 
-- GitHub Release v0.12.1：`python publish.py` 已启动（TAG v0.12.1，release notes `D:\lenspilot-release\release-notes-v0.12.1.md`，状态见 `logs/publish_0121.log`）。
-- 官网 `update_site.py` 已适配当前官网尺寸文本（0.12.0 时写入的 `~346MB`）并 dry-run 通过；待 Release 发布后 `--apply` + `deploy-client.py`。
+- GitHub Release v0.12.1 **已发布**：https://github.com/Dongwu259/lenspilot/releases/tag/v0.12.1 （release id 486672593；CPU asset 896702049，GPU asset 896749045；首次 GPU 上传 504 超时后自动重试成功，492s；公共下载 CPU/GPU 均 HTTP 200）。源码 `main` 已 push 到 `513596b`，tag v0.12.1 已移到 `513596b`。
+- 官网已更新并部署：`update_site.py --apply --date 2026-12-18` 写入 5 个页面（含 0.12.1 修复版 changelog 条目，CPU ~346MB / GPU ~2.1GB 实际大小与新 sha256）；studio-server 提交 `a839e42`；`deploy-client.py --host 118.178.108.84 --port 24` 部署 182/182 成功；生产 `https://studio.dwphoto.top/version.json` 返回 `0.12.1`，landing 含 v0.12.1 无 v0.12.0。
 - 微软商店：`D:\lenspilot\package\LensPilot_0.12.1.0_x64.msix` 已就绪（未签名），文案/截图见 `listing.md`，待用户手动在 Partner Center 上传提交。
 - 宣传片：已派发独立 general-purpose 子代理按 `promo-video-plan-v3.md` 重拍（使用 0.12.1 修复版 + 现有 `E:\flybh\lenspilot_promo` 工作区，结果待回）。
 
 ## 待办
 
-1. 等待 GitHub Release v0.12.1 上传/发布完成并验证公开下载 200。
-2. 官网 `update_site.py --apply`（日期 2026-12-18）→ `python deploy-client.py` → 验证 production `version.json` = 0.12.1。
-3. 等待视频子代理完成，检查成片与报告。
-4. 最终 commit 文档/listing 改动，更新 memory，向用户汇报（含商店上传指引）。
+1. 等待视频子代理完成，检查成片与报告。
+2. 用户在 Microsoft Partner Center 手动上传 `LensPilot_0.12.1.0_x64.msix`，粘贴 `listing.md` v0.12.1 文案与认证备注，上传 `tmp/store_shots_0121/screenshots_{zh,en}/` 各 10 张截图并提交认证。
+3. 如果视频子代理有新产物，把视频链接更新到官网/GitHub/README（目前官网未嵌入视频链接，待成片后另议）。
