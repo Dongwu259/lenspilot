@@ -114,6 +114,9 @@ app.whenReady().then(async () => {
     });
     await win.loadFile(path.join(APP, 'src', 'index.html'));
     await sleep(2500);
+    // 0.12.1: 本地首启会自动打开引导；本测试关注后端/更新，先跳过引导（不触发预加载）
+    await js("if (typeof Onboarding !== 'undefined' && Onboarding.isOpen()) { Onboarding.close({ deferPreload: true }); }");
+    await sleep(200);
 
     section('页面加载与新增接线');
     check(await js("typeof PrefCompare === 'object' && typeof App.retryBackend === 'function' && typeof App.showBackendProblem === 'function'"),

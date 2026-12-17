@@ -49,6 +49,17 @@ const PhotoSelect = {
     }
     this.updateThresholdLabel();
     this._initVirtualScroll();
+    this._refreshStartButton();
+  },
+
+  /** 「开始筛选」仅在模型就绪、已选文件夹且未在评分时启用 */
+  _refreshStartButton() {
+    const btn = document.getElementById('btn-start-scoring');
+    if (!btn) return;
+    const ready = !!this.modelLoaded && !!this.sourceFolder && !this.processing && !this._loadingModel;
+    btn.disabled = !ready;
+    if (!this.sourceFolder) btn.title = t('psSelectFolderDot');
+    else btn.removeAttribute('title');
   },
 
   bindEvents() {
@@ -60,6 +71,7 @@ const PhotoSelect = {
         document.getElementById('btn-add-watermark').disabled = false;
         document.getElementById('btn-dedup').disabled = false;
         document.getElementById('btn-ai-tag').disabled = false;
+        this._refreshStartButton();
         this.scanImages();
       }
     });
@@ -240,8 +252,8 @@ const PhotoSelect = {
     document.getElementById('model-device-text').textContent = '';
     this.addLog(t('psLoadingAI'), 'info');
 
-    // 首次运行（本地无任何模型文件且未设偏好）→ 弹窗让用户选 ONNX(CPU)/PyTorch(GPU)，
-    // 只下载所选后端的模型文件。已有模型或已设偏好则直接按偏好加载。
+    // 启动时自动预加载不弹窗：无偏好且无模型时默认 ONNX(CPU) 并静默后台下载；
+    // 后端选择在首启引导第 2 步或选片页「切换模型后端」里主动进行（0.12.1 F6）。
     let backend = null;
     try {
       const pref = await window.api.sendCommand('get_backend_pref');
@@ -251,10 +263,9 @@ const PhotoSelect = {
         pkgText.textContent = pref.package_type === 'gpu' ? t('psPkgGpu') : t('psPkgCpu');
       }
       if (pref && !pref.has_any_model && !pref.backend) {
-        const picked = await this._showBackendPicker(pref.cuda_available);
-        backend = picked || 'onnx'; // 关闭弹窗 → 默认 CPU 永远可用
+        backend = 'onnx';
         await window.api.sendCommand('set_backend_pref', { backend });
-        this.addLog(t('psBackendPicked', { backend: backend === 'pytorch' ? 'PyTorch(GPU)' : 'ONNX(CPU)' }), 'info');
+        this.addLog(t('psBackendPicked', { backend: 'ONNX(CPU)' }), 'info');
       } else {
         backend = (pref && pref.backend) || null;
       }
@@ -277,7 +288,7 @@ const PhotoSelect = {
       this.modelLoaded = true;
       document.getElementById('model-status-text').textContent = result.model_name || 'ResNet-18';
       document.getElementById('model-device-text').textContent = result.device || 'CPU';
-      UI.setButton('btn-start-scoring', true);
+      this._refreshStartButton();
       UI.setButton('btn-switch-backend', true);
       this.refreshModelInfo();
     } catch (e) {
@@ -285,7 +296,7 @@ const PhotoSelect = {
       document.getElementById('model-device-text').textContent = e.message;
       this.addLog(t('psModelLoadFail', { msg: e.message }), 'error');
       App.toast(t('psModelLoadFail', { msg: e.message }), 'error');
-    } finally { this._loadingModel = false; }
+    } finally { this._loadingModel = false; this._refreshStartButton(); }
   },
 
   // ── Backend picker + switch ──
@@ -361,7 +372,7 @@ const PhotoSelect = {
       this.renderGrid();
       document.getElementById('model-status-text').textContent = `${r.model_name || 'ResNet-18'}`;
       document.getElementById('model-device-text').textContent = `${r.device || 'CPU'}`;
-      UI.setButton('btn-start-scoring', true);
+      this._refreshStartButton();
       UI.setButton('btn-switch-backend', true);
       this.refreshModelInfo();
       App.toast(t('psSwitchedTo', { backend: picked === 'pytorch' ? 'PyTorch(GPU)' : 'ONNX(CPU)' }), 'warning');
@@ -372,6 +383,7 @@ const PhotoSelect = {
       this.addLog(t('psSwitchFail', { msg: e.message }), 'error');
       App.toast(t('psSwitchFail', { msg: e.message }), 'error');
       UI.setButton('btn-switch-backend', true);
+      this._refreshStartButton();
     }
   },
 
@@ -387,6 +399,7 @@ const PhotoSelect = {
       const btn = document.getElementById(id);
       if (btn) btn.disabled = false;
     });
+    this._refreshStartButton();
     this.scanImages();
   },
 
@@ -475,10 +488,11 @@ const PhotoSelect = {
     if (typeof PhotoTagger !== 'undefined' && PhotoTagger.running) { App.toast(t('tagRunning'), 'info'); return; }
 
     this.processing = true;  // Must be set immediately after guard to prevent double-click race
+    this._refreshStartButton();
     const threshold = parseFloat(document.getElementById('select-threshold').value);
     // 星标模式不物化输出文件夹，输出名为空不阻塞（copy_on_score=false 时后端也不会创建）
     const outputName = document.getElementById('select-output-name').value.trim();
-    if (!outputName && !this._isTagMode()) { this.processing = false; App.toast(t('psOutputNameRequired'), 'warning'); return; }
+    if (!outputName && !this._isTagMode()) { this.processing = false; this._refreshStartButton(); App.toast(t('psOutputNameRequired'), 'warning'); return; }
 
     // copy_on_score: 交互页传 false（只评分+缓存+缩略图，由「应用选择」物化文件夹）；
     // 自动化/旧路径默认 true（评分时直接拷进优秀照片文件夹，供后续上传）。
@@ -492,7 +506,7 @@ const PhotoSelect = {
     this.renderGrid();
     // 二次筛选元数据(_round2Meta)保留：round-2 重评后徽标/过滤仍生效
     // （换文件夹由 scanImages 重置 round2 + _round2Meta）
-    UI.setButton('btn-start-scoring', false);
+    this._refreshStartButton();
     document.getElementById('btn-slideshow').disabled =
         document.getElementById('btn-export').disabled =
         document.getElementById('btn-apply-selection').disabled = true;
@@ -521,7 +535,7 @@ const PhotoSelect = {
     } catch (e) {
       this.addLog(t('psFilterFail', { msg: e.message }), 'error');
       this.processing = false;
-      UI.setButton('btn-start-scoring', true);
+      this._refreshStartButton();
       document.getElementById('btn-cancel-scoring').classList.add('hidden');
       if (this._scoreTask) { Activity.fail(this._scoreTask, e.message || ''); this._scoreTask = ''; }
     }
@@ -543,7 +557,7 @@ const PhotoSelect = {
     } catch (e) { /* ignore — backend may already be stopped */ }
     this.processing = false;
     this._scoreTask = '';
-    UI.setButton('btn-start-scoring', true);
+    this._refreshStartButton();
     document.getElementById('btn-cancel-scoring').classList.add('hidden');
     UI.updateProgress('score-progress-fill', 'score-progress-text', 0, t('psCancelled'));
     this.addLog(t('psScoringCancelled'), 'warn');
@@ -611,7 +625,7 @@ const PhotoSelect = {
         }
         document.getElementById('btn-cancel-scoring').classList.add('hidden');
         UI.updateProgress('score-progress-fill', 'score-progress-text', 100, t('psFilterDone'));
-        UI.setButton('btn-start-scoring', true);
+        this._refreshStartButton();
         this.recomputeSelection();
         this.addLog('═'.repeat(40), 'info');
         this.addLog(t('psFilterDoneLog', { total: data.total, selected: data.selected, failed: data.failed || 0 }), 'success');
@@ -667,7 +681,7 @@ const PhotoSelect = {
         this.modelLoaded = true;
         document.getElementById('model-status-text').textContent = `${data.model_name || 'ResNet-18'}`;
         document.getElementById('model-device-text').textContent = `${data.device || 'CPU'}`;
-        UI.setButton('btn-start-scoring', true);
+        this._refreshStartButton();
         UI.setButton('btn-switch-backend', true);
         break;
 
@@ -1564,7 +1578,7 @@ const PhotoSelect = {
     const totalMb = this._downloadTotal ? (this._downloadTotal / 1048576).toFixed(0) : '?';
     document.getElementById('model-status-text').textContent = t('psDownloading', { file: data.file || t('psModel'), mb, totalMb, pct });
     UI.updateProgress('score-progress-fill', 'score-progress-text', pct, t('psDownloadingPct', { pct }));
-    document.getElementById('btn-start-scoring').disabled = true;
+    this._refreshStartButton();
   },
   onModelDownloadError(data) {
     if (data && data.file) this.addLog(t('psDownloadRetry', { file: data.file, msg: data.error || '' }), 'warn');

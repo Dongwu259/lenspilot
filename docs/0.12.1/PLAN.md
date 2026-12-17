@@ -86,7 +86,7 @@
 - 验收日志中 `elementFromPoint` 命中 `toast-container`，导致导出完成/堆栈完成等 toast 出现后约 3.7–5 秒内点击窗口 ✕、顶部控件、编辑器右上按钮无效。
 
 **修复设计**
-1. `#toast-container` 移到标题栏下方：`top: 44px`（标题栏 32px + 间距），`right: 16px`；宽度限制 `max-width: min(420px, calc(100vw - 32px))`。
+1. `#toast-container` 移到标题栏与导航栏下方：`top: 88px`（标题栏 32px + 导航栏 48px + 间距 8px），`right: 16px`；宽度限制 `max-width: min(420px, calc(100vw - 32px))`。
 2. 让点击穿透：`#toast-container { pointer-events: none; }`；`.toast { pointer-events: none; }`；仅交互子元素恢复 `.toast a, .toast button, .toast .toast-action { pointer-events: auto; }`（撤销 toast 的「撤销」链接仍可点击）。
 3. 保持现有动画与 3.76s/5s 自动消失逻辑；必要时给 `.toast` 增加 `max-width` 与文字换行，避免遮挡过大。
 4. 检查 `App.pushUndo` 手工创建的 undo toast（含 `<a>` 撤销）与 `Toast.show` 生成的 toast 均符合以上规则；其他直接往 `toast-container` 塞节点的位置一并确认。
@@ -97,7 +97,7 @@
 **验收标准**
 - 触发各类 toast（预设应用、粘贴编辑、导出完成、堆栈完成、撤销 toast）后立即用 `document.elementFromPoint` 检查窗口 ✕、顶部按钮、编辑器右上按钮的中心命中目标必须是按钮本身，不是 `toast-container`/`.toast`。
 - 撤销 toast 上的「撤销」链接仍可正常点击并执行撤销。
-- toast 视觉位置在标题栏下方，不遮挡窗口控制按钮。
+- toast 视觉位置在导航栏下方，不遮挡窗口控制与顶部导航按钮。
 
 ---
 

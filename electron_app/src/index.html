@@ -57,6 +57,7 @@
       <button onclick="window.api.closeWindow()" data-i18n-title="titleClose" title="关闭" style="color:var(--red)">✕</button>
     </div>
     <div class="login-box" id="login-box">
+      <button type="button" id="btn-login-skip" class="login-skip" data-i18n="loginLater">稍后再说</button>
       <div id="login-spinner" class="login-spinner hidden">
         <div class="spinner" style="width:36px;height:36px"></div>
         <p data-i18n="loginLoading">正在自动登录...</p>
@@ -2592,6 +2593,9 @@
 
   <!-- ── Status Bar ── -->
   <footer id="status-bar">就绪</footer>
+  <button id="model-dl-chip" class="model-dl-chip hidden" type="button" data-i18n-title="appModelDlChipTitle" title="AI 模型下载进度">
+    <i class="ph ph-cloud-arrow-down"></i><span id="model-dl-chip-text"></span><span class="model-dl-chip-bar"><span id="model-dl-chip-fill"></span></span>
+  </button>
 
   <!-- ── Preference Compare Overlay ── -->
   <div id="pref-overlay" class="login-overlay hidden" style="z-index:10000;flex-direction:column">

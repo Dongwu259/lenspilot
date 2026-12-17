@@ -12,6 +12,7 @@ const I18N = {
     return s;
   },
   setLang(lang) { this.current = lang; localStorage.setItem('lang', lang); this.applyDOM(); },
+  _langAttr(lang) { return ({ zh: 'zh-CN', en: 'en', ja: 'ja' })[lang] || 'zh-CN'; },
 
   /** Build reverse lookup: zh text → key (lazy, cached) */
   _getReverseMap() {
@@ -28,6 +29,7 @@ const I18N = {
   },
 
   applyDOM() {
+    document.documentElement.lang = this._langAttr(this.current);
     // ── Phase 1: explicit data-i18n attributes (fast path) ──
     document.querySelectorAll('[data-i18n]').forEach(el => {
       el.textContent = this.t(el.getAttribute('data-i18n'));

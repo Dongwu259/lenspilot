@@ -418,7 +418,7 @@ const FileBrowser = {
         App.user = null; App.token = '';
         App._removeToken();
         App.updateCloudConnect();
-        document.getElementById('login-overlay').classList.remove('hidden');
+        App.openLoginOverlay();
         this._loading = false;
         return;
       }

@@ -126,6 +126,8 @@ const keys = [
   'peMixerSection', 'peHslResetColorTip', 'peWheelsSection', 'peLegacySliders',
   'peLegacySlidersTip', 'peWheelShadows', 'peWheelMidtones', 'peWheelHighlights',
   'peWheelOffset', 'peWheelResetTip', 'peWheelsHint', 'peLegacySlidersHint',
+  // 0.12.1 验收问题修复
+  'loginLater', 'appModelDlBackground', 'appModelDlChip', 'appModelDlChipTitle', 'appModelDlReadyToast',
 ];
 const missing = [];
 for (const k of keys) {

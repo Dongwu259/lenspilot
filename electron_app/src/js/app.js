@@ -87,9 +87,8 @@ const App = {
       e.preventDefault(); this.undoLast();
     });
 
-    // First-run onboarding wizard — 只在已登录云账号时出现（init 时后台恢复成功，
-    // 或之后 doLogin/doRegister 成功）。引导期间抑制自动模型预加载，
-    // 避免 photo-select 的首启后端选择弹窗与向导第 2 步互相打架（引导结束时会补预加载）
+    // First-run onboarding wizard — 本地模式与登录态一样首启自动展示一次（3 步，可跳过）。
+    // 引导期间抑制自动模型预加载，避免与向导第 2 步的后端选择冲突（关闭时会补预加载）。
     const showOnboarding = this._maybeOpenOnboarding();
 
     // Preload AI model after startup
@@ -98,12 +97,10 @@ const App = {
     }
   },
 
-  // 新手引导只在登录云账号后出现（向导含云端设置步骤）；init(后台恢复成功)与
-  // doLogin/doRegister 成功后都会调这里；shouldShow 只对未完成的用户为 true，
-  // 完成后写 flag 不再弹。
+  // 首启引导：本地模式也自动展示一次（向导只含拷卡目录 / 模型后端 / 试评文件夹，
+  // 不依赖云账号）；shouldShow 只对未完成的用户为 true，完成或跳过写 flag 后不再弹。
   _maybeOpenOnboarding() {
     if (typeof Onboarding === 'undefined' || !Onboarding.shouldShow()) return false;
-    if (!this.user) return false;
     Onboarding.open();
     return true;
   },
@@ -302,40 +299,105 @@ const App = {
   // ── Toast ──
   toast(msg, level) { Toast.show(msg, level); },
 
-  // ── Model Download Modal (global, shown on first-run auto-download) ──
+  // ── Model Download Progress (non-blocking card + status-bar chip) ──
   _modelDlTotal: 0,
   _modelDlFiles: {},
+  _modelDlActive: false,
+  _modelDlDismissed: false,
+  _modelDlLastPct: 0,
+  _modelDlLastFile: '',
+  _modelDlLastTotal: 0,
+  _modelDlLastDownloaded: 0,
+  _ensureModelDlChip() {
+    let chip = document.getElementById('model-dl-chip');
+    if (!chip) {
+      chip = document.createElement('button');
+      chip.id = 'model-dl-chip';
+      chip.type = 'button';
+      chip.className = 'model-dl-chip hidden';
+      chip.innerHTML = '<i class="ph ph-cloud-arrow-down"></i><span id="model-dl-chip-text"></span><span class="model-dl-chip-bar"><span id="model-dl-chip-fill"></span></span>';
+      document.body.appendChild(chip);
+    }
+    if (!chip._lpDlBound) {
+      chip._lpDlBound = true;
+      chip.addEventListener('click', () => this._reopenModelDownloadModal());
+    }
+    return chip;
+  },
+  _reopenModelDownloadModal() {
+    if (!this._modelDlActive) return;
+    this._modelDlDismissed = false;
+    this.showModelDownloadModal();
+    const fileEl = document.getElementById('model-dl-file');
+    const barEl = document.getElementById('model-dl-bar');
+    const pctEl = document.getElementById('model-dl-pct');
+    if (fileEl) fileEl.textContent = t('appModelDlFile', { file: this._modelDlLastFile || t('appModelFile') });
+    if (barEl) barEl.style.width = this._modelDlLastPct + '%';
+    if (pctEl) {
+      const mb = this._modelDlLastDownloaded ? (this._modelDlLastDownloaded / 1048576).toFixed(0) : 0;
+      const totalMb = this._modelDlTotal ? (this._modelDlTotal / 1048576).toFixed(0) : '?';
+      pctEl.textContent = `${mb}/${totalMb}MB · ${this._modelDlLastPct}%`;
+    }
+  },
+  _updateModelDlChip() {
+    const chip = this._ensureModelDlChip();
+    if (!chip) return;
+    if (!this._modelDlActive) { chip.classList.add('hidden'); return; }
+    chip.classList.remove('hidden');
+    const txt = document.getElementById('model-dl-chip-text');
+    if (txt) txt.textContent = t('appModelDlChip', { pct: this._modelDlLastPct });
+    const fill = document.getElementById('model-dl-chip-fill');
+    if (fill) fill.style.width = this._modelDlLastPct + '%';
+  },
   showModelDownloadModal() {
     if (document.getElementById('model-dl-modal')) return;
     const m = document.createElement('div');
     m.id = 'model-dl-modal';
-    m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:center;justify-content:center';
+    m.className = 'model-dl-card';
+    m.setAttribute('role', 'dialog');
     m.innerHTML = `
-      <div style="background:var(--bg2,#fff);border-radius:12px;padding:28px 32px;min-width:380px;max-width:90vw;box-shadow:0 8px 32px rgba(0,0,0,.2)">
-        <div style="font-size:15px;font-weight:600;margin-bottom:6px">${t('appModelDlTitle')}</div>
-        <div style="font-size:12px;color:var(--text3,#888);margin-bottom:16px">${t('appModelDlDesc')}</div>
-        <div id="model-dl-file" style="font-size:13px;margin-bottom:8px;color:var(--text2,#666)">${t('appModelDlPrep')}</div>
-        <div style="background:var(--bg3,#eee);border-radius:6px;height:10px;overflow:hidden;margin-bottom:6px">
-          <div id="model-dl-bar" style="height:100%;width:0%;background:var(--brand,#3b82f6);transition:width .2s"></div>
-        </div>
-        <div id="model-dl-pct" style="font-size:12px;color:var(--text3,#888);text-align:right">0%</div>
-      </div>`;
+      <div class="model-dl-head">
+        <div class="model-dl-title">${t('appModelDlTitle')}</div>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-model-dl-bg">${t('appModelDlBackground')}</button>
+      </div>
+      <div class="model-dl-desc">${t('appModelDlDesc')}</div>
+      <div id="model-dl-file" class="model-dl-file">${t('appModelDlPrep')}</div>
+      <div class="model-dl-bar"><div id="model-dl-bar" style="width:0%"></div></div>
+      <div id="model-dl-pct" class="model-dl-pct">0%</div>`;
     document.body.appendChild(m);
+    const bgBtn = document.getElementById('btn-model-dl-bg');
+    if (bgBtn) bgBtn.addEventListener('click', () => this._dismissModelDownloadModal());
+  },
+  _dismissModelDownloadModal() {
+    this._modelDlDismissed = true;
+    const m = document.getElementById('model-dl-modal');
+    if (m) m.remove();
   },
   updateModelDownloadProgress(data) {
-    this.showModelDownloadModal();
-    if (data.total) this._modelDlTotal = data.total;
-    const fileEl = document.getElementById('model-dl-file');
-    const barEl = document.getElementById('model-dl-bar');
-    const pctEl = document.getElementById('model-dl-pct');
-    if (fileEl) fileEl.textContent = t('appModelDlFile', { file: data.file || t('appModelFile') });
-    const pct = Math.round(data.pct || 0);
-    if (barEl) barEl.style.width = pct + '%';
-    if (pctEl) {
-      const mb = data.downloaded ? (data.downloaded / 1048576).toFixed(0) : 0;
-      const totalMb = this._modelDlTotal ? (this._modelDlTotal / 1048576).toFixed(0) : '?';
-      pctEl.textContent = `${mb}/${totalMb}MB · ${pct}%`;
+    data = data || {};
+    if (!this._modelDlActive) { this._modelDlActive = true; this._modelDlDismissed = false; }
+    if (data.total) {
+      this._modelDlTotal = data.total;
+      this._modelDlLastTotal = data.total;
     }
+    if (data.downloaded) this._modelDlLastDownloaded = data.downloaded;
+    const pct = Math.max(0, Math.min(100, Math.round(data.pct || 0)));
+    this._modelDlLastPct = pct;
+    this._modelDlLastFile = data.file || '';
+    if (!this._modelDlDismissed) {
+      this.showModelDownloadModal();
+      const fileEl = document.getElementById('model-dl-file');
+      const barEl = document.getElementById('model-dl-bar');
+      const pctEl = document.getElementById('model-dl-pct');
+      if (fileEl) fileEl.textContent = t('appModelDlFile', { file: data.file || t('appModelFile') });
+      if (barEl) barEl.style.width = pct + '%';
+      if (pctEl) {
+        const mb = data.downloaded ? (data.downloaded / 1048576).toFixed(0) : 0;
+        const totalMb = this._modelDlTotal ? (this._modelDlTotal / 1048576).toFixed(0) : '?';
+        pctEl.textContent = `${mb}/${totalMb}MB · ${pct}%`;
+      }
+    }
+    this._updateModelDlChip();
   },
   hideModelDownloadModal(success) {
     const m = document.getElementById('model-dl-modal');
@@ -345,12 +407,20 @@ const App = {
         if (fileEl) fileEl.textContent = t('appModelDlDone');
         const barEl = document.getElementById('model-dl-bar');
         if (barEl) barEl.style.width = '100%';
-        setTimeout(() => m.remove(), 800);
+        setTimeout(() => { const el = document.getElementById('model-dl-modal'); if (el) el.remove(); }, 600);
       } else {
         m.remove();
       }
     }
+    if (success && this._modelDlActive) this.toast(t('appModelDlReadyToast'), 'success');
+    this._modelDlActive = false;
+    this._modelDlDismissed = false;
     this._modelDlTotal = 0;
+    this._modelDlLastPct = 0;
+    this._modelDlLastFile = '';
+    this._modelDlLastTotal = 0;
+    this._modelDlLastDownloaded = 0;
+    this._updateModelDlChip();
   },
 
   // ── AI 自动修图（photo_s auto-tone）权重管理 ──
@@ -1155,7 +1225,7 @@ const App = {
         // died with the process. Drop the renderer's cached "model loaded"
         // flag so the next `ready` re-preloads it instead of letting the user
         // hit "Model not loaded" on every score.
-        if (typeof PhotoSelect !== 'undefined') PhotoSelect.modelLoaded = false;
+        if (typeof PhotoSelect !== 'undefined') { PhotoSelect.modelLoaded = false; PhotoSelect._refreshStartButton && PhotoSelect._refreshStartButton(); }
         if (status.reason === 'startup_failed') this.showBackendProblem(t('backendStartFail', { msg: (status.error || '').split('\n')[0] }));
         else if (status.reason === 'too_many_crashes') this.showBackendProblem(t('backendGiveUp'));
         else if (status.reason === 'spawn_failed') this.showBackendProblem(t('backendStartFail', { msg: status.error || '' }));
@@ -1480,8 +1550,22 @@ const App = {
     document.getElementById('btn-logout').addEventListener('click', () => this.logout());
     document.getElementById('nav-user-name').addEventListener('click', () => this.showAccountModal());
     document.getElementById('btn-open-login').addEventListener('click', () => {
-      document.getElementById('login-overlay').classList.remove('hidden');
+      this.openLoginOverlay();
     });
+    const loginOverlay = document.getElementById('login-overlay');
+    const loginSkip = document.getElementById('btn-login-skip');
+    if (loginSkip) loginSkip.addEventListener('click', () => this.closeLoginOverlay());
+    if (loginOverlay) {
+      loginOverlay.addEventListener('click', (e) => {
+        if (e.target === loginOverlay) this.closeLoginOverlay();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || loginOverlay.classList.contains('hidden')) return;
+        const forgot = document.getElementById('form-forgot');
+        if (forgot && !forgot.classList.contains('hidden')) { this.hideForgotPassword(); return; }
+        this.closeLoginOverlay();
+      });
+    }
     document.getElementById('acct-close').addEventListener('click', () => Modal.animatedHide(document.getElementById('account-modal')));
     document.getElementById('account-modal').addEventListener('click', (e) => {
       if (e.target === document.getElementById('account-modal')) Modal.animatedHide(document.getElementById('account-modal'));
@@ -1603,6 +1687,24 @@ const App = {
     document.getElementById('nav-user').classList.remove('hidden');
     document.getElementById('btn-open-login').classList.add('hidden');
     document.getElementById('nav-user-name').textContent = this.user.displayName || this.user.email;
+  },
+  openLoginOverlay() {
+    const ov = document.getElementById('login-overlay');
+    if (!ov) return;
+    const forgot = document.getElementById('form-forgot');
+    if (forgot && !forgot.classList.contains('hidden')) this.hideForgotPassword();
+    const err = document.getElementById('login-error');
+    if (err) err.classList.add('hidden');
+    ov.classList.remove('hidden');
+  },
+  closeLoginOverlay() {
+    const ov = document.getElementById('login-overlay');
+    if (!ov || ov.classList.contains('hidden')) return;
+    const forgot = document.getElementById('form-forgot');
+    if (forgot && !forgot.classList.contains('hidden')) this.hideForgotPassword();
+    const err = document.getElementById('login-error');
+    if (err) err.classList.add('hidden');
+    ov.classList.add('hidden');
   },
   showLoginError(msg) { const el=document.getElementById('login-error'); el.textContent=msg; el.classList.remove('hidden'); setTimeout(()=>el.classList.add('hidden'),4000); },
   updateCloudConnect() {
