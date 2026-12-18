@@ -478,7 +478,8 @@ const ALLOWED_COMMANDS = new Set([
   'vcopy_list', 'vcopy_create', 'vcopy_apply', 'vcopy_delete',  // P6-1 命名版本（edit_versions.py）
   'merge_hdr', 'merge_hdr_preview', 'merge_hdr_batch', 'detect_bracket_groups',  // 0.12.0 合成工作区（hdr_merge.py）
   'stack_photos', 'stack_preview',  // 0.12.0 RAW/照片堆栈（stack_merge.py）
-  'merge_panorama',  // P6-2 全景（photo_merge.py）
+  'merge_panorama',  // 0.13.0 全景（panorama_merge.py）
+  'detect_panorama_groups', 'merge_panorama_preview', 'merge_panorama_batch',  // 0.13.0 全景
   'perspective_metrics', 'perspective_auto',  // 0.12.0 透视校准（perspective_fix.py）
   'read_dng_lens_profile',  // P6-4 DNG 内嵌镜头档案（dng_lens.py）
   'reference_suggest_params',  // 参考匹配反向拟合（reference_match.py）

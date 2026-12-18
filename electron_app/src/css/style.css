@@ -2745,3 +2745,12 @@ select.pex-input { flex:1; }
   font-family: monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .pe-wheel-hint { font-size: 10.5px; color: var(--text3); line-height: 1.5; padding: 1px 2px 4px; }
+
+/* ── 0.13.0 全景拼接：候选排序/移除控件 ── */
+.pano-cand { cursor: default; }
+.pano-cand-order { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: color-mix(in srgb, var(--brand) 14%, var(--bg)); color: var(--brand); font-size: 10px; font-weight: 700; flex-shrink: 0; }
+.pano-cand-actions { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; flex-shrink: 0; }
+.pano-cand-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--text3); cursor: pointer; font-size: 13px; }
+.pano-cand-btn:hover:not(:disabled) { color: var(--brand); border-color: var(--border); background: var(--card); }
+.pano-cand-btn:disabled { opacity: .3; cursor: default; }
+.pano-cand-btn[data-pact="remove"]:hover { color: var(--red); }

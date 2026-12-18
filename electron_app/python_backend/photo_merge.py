@@ -1,11 +1,9 @@
-"""photo_merge.py — HDR 合成 / 全景拼接（P6-2）
+"""photo_merge.py — HDR 合成 / 全景拼接（兼容入口）
 
   handle_merge_hdr  向后兼容包装 → 0.12.0 起由 hdr_merge.py 实现
               （10-bit/RAW 线性/特征对齐/去鬼影/自动分组，命令 merge_hdr 注册在 hdr_merge）。
-  merge_panorama  cv2.Stitcher（PANORAMA 模式）拼接 2-15 张。
-
-输出：<dest_dir>/<首文件名>_hdr.jpg / _pano.jpg（冲突自动加序号，绝不覆盖）。
-需 opencv；缺失（Mac 构建）返回可读错误——与既有回退口径一致。
+  merge_panorama  0.13.0 起由 panorama_merge.py 实现（多帧配准/投影/曝光匹配/裁边/16-bit）。
+本模块只保留旧 import 面的向后兼容包装。
 """
 
 import os
@@ -55,51 +53,13 @@ def handle_merge_hdr(params):
           "required": ["paths"], "additionalProperties": False},
          agent_tool=True)
 def handle_merge_panorama(params):
-    ok, err = _validated_paths(params, _PANO_MIN, _PANO_MAX, "全景")
-    if err:
-        return {"error": err}
-    paths, dest_dir = ok
-    try:
-        import cv2
-        import numpy as np
-        from PIL import Image
-    except ImportError:
-        return {"error": "全景拼接需要 opencv（当前环境缺失）"}
+    """0.13.0 起委托 panorama_merge（自动配准/投影/曝光匹配/裁边/16-bit TIFF）。
 
-    images = []
-    for p in paths:
-        try:
-            img = Image.open(p).convert("RGB")
-            img.thumbnail((4000, 4000), Image.BILINEAR)  # 限制画幅防内存爆
-            images.append(cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2BGR))
-        except Exception:
-            send_log(f"panorama: skip unreadable {p}", "warn")
-            continue
-    if len(images) < _PANO_MIN:
-        return {"error": "有效照片不足 2 张"}
-
-    stitcher = cv2.Stitcher.create(cv2.Stitcher_PANORAMA)
-    status, pano = stitcher.stitch(images)
-    if status != cv2.Stitcher_OK:
-        reasons = {1: "需要更多重叠", 2: "参数估计失败", 3: "置信度不足"}
-        return {"error": f"拼接失败: {reasons.get(int(status), f'code={status}')} "
-                         f"（请确认照片有 20%+ 重叠且同一机位横移）"}
-    stem = os.path.splitext(os.path.basename(paths[0]))[0]
-    out_path = _unique_path(dest_dir, stem + "_pano", ".jpg")
-    # Not cv2.imwrite: OpenCV writes through a narrow fopen and fails (returns
-    # False, no exception, no file) for any path outside the ANSI code page —
-    # i.e. most Chinese folder names — while this handler reported success.
-    ok, buf = cv2.imencode(".jpg", pano, [cv2.IMWRITE_JPEG_QUALITY, 95])
-    if not ok:
-        return {"error": "全景编码失败"}
-    try:
-        with open(out_path, "wb") as f:
-            f.write(buf.tobytes())
-    except OSError as e:
-        return {"error": f"全景写入失败: {e}"}
-    send_log(f"panorama stitched: {len(images)} -> {out_path}", "info")
-    h, w = pano.shape[:2]
-    return {"ok": True, "path": out_path, "count": len(images), "width": w, "height": h}
+    旧调用 {paths, dest_dir} 仍返回 {ok, path(=JPEG 预览), count, width, height}，
+    并附带 tiff_path / recipe_path / projection_used / warnings。
+    """
+    from panorama_merge import handle_merge_panorama as _new_merge_panorama
+    return _new_merge_panorama(params)
 
 
 def register_handlers():

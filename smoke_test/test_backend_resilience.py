@@ -236,32 +236,21 @@ try:
     _back = eye_detector._imread_unicode(_zh_path)
     check(_back is not None and _back.shape[:2] == (64, 96), "eye_detector 可读中文/特殊字符路径")
 
-    # cv2.Stitcher 是 C 扩展类型，不能直接打桩 → 用一个假 cv2 模块替换 sys.modules
-    import types
-
-    class _FakeStitcher:
-        @staticmethod
-        def create(_mode=None):
-            return _FakeStitcher()
-
-        def stitch(self, images):
-            return 0, _img   # 0 == cv2.Stitcher_OK
-
-    _fake_cv2 = types.SimpleNamespace(
-        Stitcher=_FakeStitcher, Stitcher_PANORAMA=cv2.Stitcher_PANORAMA, Stitcher_OK=cv2.Stitcher_OK,
-        cvtColor=cv2.cvtColor, COLOR_RGB2BGR=cv2.COLOR_RGB2BGR,
-        imencode=cv2.imencode, IMWRITE_JPEG_QUALITY=cv2.IMWRITE_JPEG_QUALITY)
-    _src = os.path.join(_work, "a.jpg")
-    with open(_src, "wb") as f:
-        f.write(_buf.tobytes())
-    _real_cv2 = sys.modules["cv2"]
-    sys.modules["cv2"] = _fake_cv2
-    try:
-        with contextlib.redirect_stdout(io.StringIO()):    # send_log 走 stdout
-            r = photo_merge.handle_merge_panorama({"paths": [_src, _src], "dest_dir": _zh_dir})
-    finally:
-        sys.modules["cv2"] = _real_cv2
+    # 0.13.0：全景拼接改走 panorama_merge 新引擎；用两张重叠纹理图验证 Unicode 输出路径
+    _rng = np.random.default_rng(5)
+    _scene = (_rng.uniform(0, 1, (80, 110, 3)).astype(np.float32) * 255).astype(np.uint8)
+    _scene = cv2.resize(_scene, (440, 320), interpolation=cv2.INTER_CUBIC)
+    _src1 = os.path.join(_work, "a.jpg")
+    _src2 = os.path.join(_work, "b.jpg")
+    for _p, _crop in ((_src1, _scene[:, :300]), (_src2, _scene[:, 140:440])):
+        _enc, _b = cv2.imencode(".jpg", _crop, [cv2.IMWRITE_JPEG_QUALITY, 96])
+        with open(_p, "wb") as f:
+            f.write(_b.tobytes())
+    with contextlib.redirect_stdout(io.StringIO()):    # send_log 走 stdout
+        r = photo_merge.handle_merge_panorama({
+            "paths": [_src1, _src2], "dest_dir": _zh_dir, "projection": "perspective"})
     check(r.get("ok") and os.path.exists(r.get("path", "")), "全景拼接输出到中文目录：报成功且文件真实存在")
+    check(r.get("ok") and os.path.exists(r.get("tiff_path", "")), "全景拼接 16-bit TIFF / 配方写入中文目录")
 except ImportError:
     skip("未安装 opencv")
 

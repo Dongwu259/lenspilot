@@ -128,6 +128,27 @@ const keys = [
   'peWheelOffset', 'peWheelResetTip', 'peWheelsHint', 'peLegacySlidersHint',
   // 0.12.1 验收问题修复
   'loginLater', 'appModelDlBackground', 'appModelDlChip', 'appModelDlChipTitle', 'appModelDlReadyToast',
+  // 0.13.0 全景拼接
+  'composePanoHint', 'composePanoStepGroup', 'composePanoDetect', 'composePanoGroupHint',
+  'composePanoSortTime', 'composePanoSorted', 'composePanoSortFail',
+  'composePanoProjAuto', 'composePanoProjAutoDesc', 'composePanoProjCylindrical',
+  'composePanoProjCylindricalDesc', 'composePanoProjSpherical', 'composePanoProjSphericalDesc',
+  'composePanoProjPerspective', 'composePanoProjPerspectiveDesc',
+  'composePanoAutoCrop', 'composePanoExpMatch', 'composePanoOutputNote',
+  'composePanoPreviewEmpty', 'composePanoCandEmpty', 'composePanoMax30', 'composePanoNeed2',
+  'composePanoMoveUp', 'composePanoMoveDown', 'composePanoRemove',
+  'composePanoGroupTitle', 'composePanoGroupOverlap', 'composePanoGroupFocal',
+  'composePanoUseGroup', 'composePanoGroupUsed', 'composePanoNoGroups', 'composePanoDetectOk',
+  'composePanoInfoEst', 'composePanoInfoProj', 'composePanoInfoFocal', 'composePanoInfoOverlap',
+  'composePanoFocalExif', 'composePanoFocalEstimated', 'composePanoFocalDefault',
+  'composePanoConfirm', 'composePanoBatchDetail', 'composePanoProgressPrepare',
+  'composePanoPhaseDecode', 'composePanoPhaseMatch', 'composePanoPhaseEstimate',
+  'composePanoPhaseWarp', 'composePanoPhaseBlend', 'composePanoPhaseEncode',
+  'composePanoPhaseGroup', 'composePanoPhaseDone', 'composePanoDone', 'composePanoDoneShort',
+  'composePanoResultTitle',
+  'panoErrNeedTwo', 'panoErrTooMany', 'panoErrNoOpencv', 'panoErrDecodeFailed',
+  'panoErrDisconnected', 'panoErrLowOverlap', 'panoErrTooLarge', 'panoErrCancelled',
+  'panoErrWriteFailed', 'panoErrBadParams', 'panoErrStitchFailed',
 ];
 const missing = [];
 for (const k of keys) {

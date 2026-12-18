@@ -773,6 +773,12 @@ if __name__ == "__main__":
         send_log(f"Warning: stack_merge module not loaded: {e}\n{traceback.format_exc()}", "error")
 
     try:
+        from panorama_merge import register_handlers as register_pano_handlers
+        register_pano_handlers()
+    except Exception as e:
+        send_log(f"Warning: panorama_merge module not loaded: {e}\n{traceback.format_exc()}", "error")
+
+    try:
         from dng_lens import register_handlers as register_dng_handlers
         register_dng_handlers()
     except Exception as e:

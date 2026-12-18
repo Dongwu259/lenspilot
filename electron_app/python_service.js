@@ -318,7 +318,7 @@ class PythonService extends EventEmitter {
         'reference_import', 'reference_suggest_params', 'segment_warmup',
         'batch_apply_edits', 'batch_export_edited', 'batch_apply_preset', 'batch_auto_tone',
         'apply_preset_thumbnails',
-        'merge_hdr', 'merge_hdr_preview', 'merge_hdr_batch', 'stack_photos', 'stack_preview', 'merge_panorama', 'import_xmp_presets', 'import_lr_develop', 'export_xmp',
+        'merge_hdr', 'merge_hdr_preview', 'merge_hdr_batch', 'stack_photos', 'stack_preview', 'merge_panorama', 'merge_panorama_preview', 'merge_panorama_batch', 'detect_panorama_groups', 'import_xmp_presets', 'import_lr_develop', 'export_xmp',
         'scan_images', 'list_images_in_folder', 'tether_install_driver', 'auto_tone_download', 'auto_tone_editor',
         'catalog_add_root', 'catalog_rescan_root', 'catalog_relink_root',
         'catalog_set_meta', 'catalog_sync_xmp'];

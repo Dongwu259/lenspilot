@@ -1602,9 +1602,64 @@
               </div>
             </div>
             <div id="compose-pano-panel" class="compose-panel hidden">
-              <div class="compose-placeholder"><i class="ph ph-panorama"></i>
-                <div class="compose-placeholder-title" data-i18n="composePanoTitle">全景拼接</div>
-                <div class="compose-placeholder-desc" data-i18n="composePanoSoon">目前可在「修图」页勾选 2–15 张有重叠的照片后点击「全景拼接」完成；全景工作流将在后续版本并入本页。</div>
+              <p class="compose-hint" data-i18n="composePanoHint">把多张有重叠的照片自动拼成全景：自动配准、投影（自动/球面/圆柱/平面）、曝光匹配、接缝融合与自动裁边；RAW 16-bit 线性输入，输出 16-bit TIFF + JPEG 预览 + 配方，不改原图。</p>
+              <div class="compose-steps">
+                <section class="compose-step">
+                  <div class="compose-step-head"><span class="compose-step-num">1</span><span data-i18n="composeStep1">添加素材</span>
+                    <span id="compose-pano-cand-count" class="badge">0</span><span style="flex:1"></span>
+                    <button id="compose-pano-add-batch" class="btn btn-outline btn-sm" data-i18n-title="composeAddBatchTip" title="加入工作台当前批次的全部照片"><i class="ph ph-stack"></i> <span data-i18n="composeAddBatch">当前批次</span></button>
+                    <button id="compose-pano-add-files" class="btn btn-outline btn-sm"><i class="ph ph-images"></i> <span data-i18n="composeAddFiles">选择照片</span></button>
+                    <button id="compose-pano-add-folder" class="btn btn-outline btn-sm"><i class="ph ph-folder-plus"></i> <span data-i18n="composeAddFolder">选择文件夹</span></button>
+                    <button id="compose-pano-sort-time" class="btn btn-outline btn-sm"><i class="ph ph-sort-ascending"></i> <span data-i18n="composePanoSortTime">按拍摄时间排序</span></button>
+                    <button id="compose-pano-clear" class="btn btn-ghost btn-sm"><i class="ph ph-trash"></i> <span data-i18n="composeClear">清空</span></button>
+                  </div>
+                  <div id="compose-pano-candidates" class="compose-candidates"></div>
+                </section>
+                <section class="compose-step">
+                  <div class="compose-step-head"><span class="compose-step-num">2</span><span data-i18n="composePanoStepGroup">识别全景组</span>
+                    <span id="compose-pano-group-count" class="badge">0</span><span style="flex:1"></span>
+                    <button id="compose-pano-detect" class="btn btn-primary btn-sm"><i class="ph ph-sparkle"></i> <span data-i18n="composePanoDetect">自动识别全景组</span></button>
+                  </div>
+                  <div class="compose-note"><i class="ph ph-info"></i> <span data-i18n="composePanoGroupHint">按拍摄时间、同相机、焦距与邻接画面重叠度自动识别（约 15% 以上重叠）；也可以手动按顺序添加照片并用上移/下移调整顺序。</span></div>
+                  <div id="compose-pano-groups" class="compose-groups" style="margin-top:8px"></div>
+                </section>
+                <section class="compose-step">
+                  <div class="compose-step-head"><span class="compose-step-num">3</span><span data-i18n="composeStep3">合成参数</span></div>
+                  <div class="compose-modes" id="compose-pano-projections">
+                    <button class="compose-mode active" data-pmode="auto"><i class="ph ph-magic-wand"></i><span data-i18n="composePanoProjAuto">自动</span><small data-i18n="composePanoProjAutoDesc">按视场自动选择</small></button>
+                    <button class="compose-mode" data-pmode="cylindrical"><i class="ph ph-cylinder"></i><span data-i18n="composePanoProjCylindrical">圆柱</span><small data-i18n="composePanoProjCylindricalDesc">横向全景常用</small></button>
+                    <button class="compose-mode" data-pmode="spherical"><i class="ph ph-globe-hemisphere-west"></i><span data-i18n="composePanoProjSpherical">球面</span><small data-i18n="composePanoProjSphericalDesc">超广角 / 多行</small></button>
+                    <button class="compose-mode" data-pmode="perspective"><i class="ph ph-perspective"></i><span data-i18n="composePanoProjPerspective">平面</span><small data-i18n="composePanoProjPerspectiveDesc">窄视角 / 平面场景</small></button>
+                  </div>
+                  <div class="compose-params">
+                    <label class="compose-check"><input type="checkbox" id="compose-pano-autocrop" checked> <span data-i18n="composePanoAutoCrop">自动裁边（裁掉不规则边缘）</span></label>
+                    <label class="compose-check"><input type="checkbox" id="compose-pano-expmatch" checked> <span data-i18n="composePanoExpMatch">曝光匹配（按重叠区亮度统一各帧曝光）</span></label>
+                    <div class="compose-dest-row"><span data-i18n="composeDest">输出文件夹</span>
+                      <input type="text" id="compose-pano-dest" class="compose-input" readonly data-i18n-placeholder="composeDestPlaceholder" placeholder="默认：与素材同目录">
+                      <button id="compose-pano-dest-pick" class="btn btn-outline btn-sm" data-i18n="composeDestPick">选择…</button>
+                      <button id="compose-pano-dest-clear" class="btn btn-ghost btn-sm" data-i18n="composeDestDefault">默认</button>
+                    </div>
+                    <div class="compose-note"><i class="ph ph-info"></i> <span data-i18n="composePanoOutputNote">RAW 16-bit 线性输入 → 16-bit TIFF + JPEG 预览 + 配方 JSON；文件名 &lt;原名&gt;_pano，冲突自动编号，绝不覆盖已有文件。</span></div>
+                  </div>
+                </section>
+                <section class="compose-step">
+                  <div class="compose-step-head"><span class="compose-step-num">4</span><span data-i18n="composeStep4">预览与合成</span>
+                    <span style="flex:1"></span>
+                    <button id="compose-pano-preview-btn" class="btn btn-outline btn-sm"><i class="ph ph-eye"></i> <span data-i18n="composePreview">预览</span></button>
+                    <button id="compose-pano-start" class="btn btn-primary btn-sm" disabled><i class="ph ph-play"></i> <span data-i18n="composeStart">开始合成</span></button>
+                    <button id="compose-pano-cancel" class="btn btn-outline btn-sm hidden"><i class="ph ph-x"></i> <span data-i18n="composeCancel">取消</span></button>
+                  </div>
+                  <div class="compose-preview-wrap">
+                    <div id="compose-pano-preview-empty" class="compose-preview-empty"><i class="ph ph-image"></i><span data-i18n="composePanoPreviewEmpty">点击「预览」查看全景拼接效果（低分辨率，不写文件）</span></div>
+                    <img id="compose-pano-preview-img" class="compose-preview-img hidden" alt="">
+                    <div id="compose-pano-preview-info" class="compose-preview-info"></div>
+                  </div>
+                  <div id="compose-pano-progress" class="compose-progress hidden">
+                    <div class="progress-bar"><div id="compose-pano-progress-fill" class="progress-fill" style="width:0%"></div></div>
+                    <span id="compose-pano-progress-text" class="compose-progress-text"></span>
+                  </div>
+                  <div id="compose-pano-results" class="compose-results"></div>
+                </section>
               </div>
             </div>
           </div>

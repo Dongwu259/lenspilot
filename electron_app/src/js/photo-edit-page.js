@@ -885,24 +885,28 @@ const PhotoEditPage = {
 
   // ── 并排对比 overlay(2-3 张) ──
 
-  // ── HDR 合并 / 全景拼接（P6-2，对勾选照片）──
+  // ── HDR 合并 / 全景拼接（0.13.0 起全景进入合成工作区的完整工作流）──
   async _merge(kind) {
     const paths = [...this._compareSel];
     if (paths.length < 2) { App.toast(t('pepCompareNeed2'), 'warning'); return; }
-    const isHdr = kind === 'hdr';
+    if (kind === 'pano') {
+      if (typeof ComposePage !== 'undefined' && ComposePage.openPanorama) {
+        ComposePage.openPanorama(paths);
+        if (typeof App !== 'undefined' && App.setPage) App.setPage('compose');
+      }
+      return;
+    }
     const confirmed = await Modal.showConfirm(
-      t(isHdr ? 'pepHdr' : 'pepPano'),
-      t(isHdr ? 'pepHdrConfirm' : 'pepPanoConfirm', { n: paths.length }));
+      t('pepHdr'),
+      t('pepHdrConfirm', { n: paths.length }));
     if (!confirmed) return;
     const act = (typeof Activity !== 'undefined')
-      ? Activity.start({ title: t(isHdr ? 'pepHdr' : 'pepPano'), detail: t('actPhotosN', { count: paths.length }) })
+      ? Activity.start({ title: t('pepHdr'), detail: t('actPhotosN', { count: paths.length }) })
       : '';
     try {
-      const r = await window.api.sendCommand(
-        isHdr ? 'merge_hdr' : 'merge_panorama',
-        isHdr ? { paths, align: true } : { paths });
+      const r = await window.api.sendCommand('merge_hdr', { paths, align: true });
       if (!r || r.error) {
-        App.toast(t(isHdr ? 'pepHdr' : 'pepPano') + ': ' + ((r && r.error) || 'fail'), 'error');
+        App.toast(t('pepHdr') + ': ' + ((r && r.error) || 'fail'), 'error');
         if (act && typeof Activity !== 'undefined') Activity.fail(act, (r && r.error) || 'fail');
         return;
       }

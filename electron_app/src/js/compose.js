@@ -29,6 +29,15 @@ const ComposePage = {
   _stackActiveTask: '',
   _stackAlignTouched: false,
   _stackThumbsLoading: false,
+  // ── 全景拼接（0.13.0）──
+  panoCandidates: [],     // [{path, name, thumb}]
+  panoGroups: [],         // [{id, paths, count, overlap_min, focal_mm, ...}]
+  panoProjection: 'auto',
+  _panoDest: '',
+  _panoBusy: false,
+  _panoPreviewBusy: false,
+  _panoActiveTask: '',
+  _panoThumbsLoading: false,
 
   onPageEnter() {
     this._bind();
@@ -40,6 +49,10 @@ const ComposePage = {
     this._syncStackModeUI();
     this._syncStackParamsUI();
     this._updateStackUI();
+    this._renderPanoCandidates();
+    this._renderPanoGroups();
+    this._syncPanoParamsUI();
+    this._updatePanoUI();
   },
 
   _$(id) { return document.getElementById(id); },
@@ -172,10 +185,66 @@ const ComposePage = {
       this._invalidateStackPreview();
     });
     $s('compose-stack-norm')?.addEventListener('change', () => this._invalidateStackPreview());
+    // ── 全景拼接绑定 ──
+    $s('compose-pano-add-batch')?.addEventListener('click', () => this.panoAddBatch());
+    $s('compose-pano-add-files')?.addEventListener('click', () => this.panoPickFiles());
+    $s('compose-pano-add-folder')?.addEventListener('click', () => this.panoPickFolder());
+    $s('compose-pano-clear')?.addEventListener('click', () => this.panoClear());
+    $s('compose-pano-sort-time')?.addEventListener('click', () => this.panoSortByTime());
+    $s('compose-pano-detect')?.addEventListener('click', () => this.panoDetectGroups());
+    $s('compose-pano-preview-btn')?.addEventListener('click', () => this.panoPreview());
+    $s('compose-pano-start')?.addEventListener('click', () => this.panoStart());
+    $s('compose-pano-cancel')?.addEventListener('click', () => this.panoCancel());
+    $s('compose-pano-dest-pick')?.addEventListener('click', async () => {
+      try {
+        const f = await window.api.selectFolder();
+        if (f) { this._panoDest = f; this._syncPanoParamsUI(); }
+      } catch (_) { /* cancelled */ }
+    });
+    $s('compose-pano-dest-clear')?.addEventListener('click', () => {
+      this._panoDest = '';
+      this._syncPanoParamsUI();
+    });
+    $s('compose-pano-autocrop')?.addEventListener('change', () => this._invalidatePanoPreview());
+    $s('compose-pano-expmatch')?.addEventListener('change', () => this._invalidatePanoPreview());
+    const pproj = $s('compose-pano-projections');
+    if (pproj) {
+      pproj.addEventListener('click', (e) => {
+        const btn = e.target.closest('.compose-mode');
+        if (!btn) return;
+        this._setPanoProjection(btn.dataset.pmode || 'auto');
+      });
+    }
+    const pcands = $s('compose-pano-candidates');
+    if (pcands) {
+      pcands.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-pact]');
+        if (!btn) return;
+        const card = btn.closest('.pano-cand');
+        if (!card) return;
+        const idx = parseInt(card.dataset.pi, 10);
+        if (!Number.isFinite(idx)) return;
+        if (btn.dataset.pact === 'up') this.panoMove(idx, -1);
+        else if (btn.dataset.pact === 'down') this.panoMove(idx, 1);
+        else if (btn.dataset.pact === 'remove') this.panoRemove(idx);
+      });
+    }
+    const pgroups = $s('compose-pano-groups');
+    if (pgroups) {
+      pgroups.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-pgact="use"]');
+        if (!btn) return;
+        const card = btn.closest('.compose-group');
+        if (!card) return;
+        const gi = parseInt(card.dataset.pgi, 10);
+        if (Number.isFinite(gi)) this.panoUseGroup(gi);
+      });
+    }
     if (window.api && window.api.onPythonEvent) {
       window.api.onPythonEvent((name, data) => {
         if (name === 'hdr_merge_progress') this._onProgress(data || {});
         if (name === 'stack_progress') this._onStackProgress(data || {});
+        if (name === 'panorama_progress') this._onPanoProgress(data || {});
       });
     }
   },
@@ -1167,6 +1236,583 @@ const ComposePage = {
           if (typeof Workbench !== 'undefined') {
             Workbench.addPhotos([{ path, name: this._name(path), ext: (path.split('.').pop() || '').toLowerCase(), thumb: '' }],
               { source: 'stack', active: path, selectAdded: true });
+          }
+          App.setPage('photo-edit');
+          if (typeof PhotoEditPage !== 'undefined' && PhotoEditPage._openEditor) {
+            PhotoEditPage._openEditor(path);
+          }
+        }
+      });
+    }
+  },
+
+  // ════════════════════════════════════════════════════════════════════
+  // 全景拼接（0.13.0）
+  // ════════════════════════════════════════════════════════════════════
+
+  openPanorama(paths) {
+    this._bind();
+    this.panoCandidates = [];
+    this.panoGroups = [];
+    this.panoProjection = 'auto';
+    this._panoDest = '';
+    this._panoBusy = false;
+    this._panoPreviewBusy = false;
+    this._panoActiveTask = '';
+    const $ = id => document.getElementById(id);
+    this._tab = 'pano';
+    document.querySelectorAll('#compose-tabs .compose-tab').forEach(b => {
+      b.classList.toggle('active', b.dataset.tab === 'pano');
+    });
+    ['hdr', 'stack', 'pano'].forEach(tbn => {
+      const panel = $(`compose-${tbn}-panel`);
+      if (panel) panel.classList.toggle('hidden', tbn !== 'pano');
+    });
+    const cropChk = $('compose-pano-autocrop');
+    if (cropChk) cropChk.checked = true;
+    const expChk = $('compose-pano-expmatch');
+    if (expChk) expChk.checked = true;
+    this._syncPanoParamsUI();
+    this._renderPanoCandidates();
+    this._renderPanoGroups();
+    this._updatePanoUI();
+    this._invalidatePanoPreview();
+    this._clearPanoResults();
+    this.panoAddPaths(paths || []);
+  },
+
+  _panoPaths() { return this.panoCandidates.map(c => c.path); },
+
+  async panoAddBatch() {
+    if (typeof Workbench === 'undefined') return;
+    const photos = Workbench.getPhotos() || [];
+    if (!photos.length) { App.toast(t('composeNoBatch'), 'info'); return; }
+    this.panoAddPaths(photos.map(f => f.path));
+  },
+
+  async panoPickFiles() {
+    try {
+      const filter = (typeof PhotoEditPage !== 'undefined' && PhotoEditPage._IMAGE_FILTER)
+        || [{ name: 'Photos', extensions: [
+          'jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp', 'heic', 'heif',
+          'arw', 'cr2', 'cr3', 'nef', 'nrw', 'raf', 'rw2', 'orf', 'pef',
+          'dng', 'srw', 'x3f', 'rwl', 'raw'] }];
+      const files = await window.api.selectFiles(filter);
+      if (files && files.length) this.panoAddPaths(files);
+    } catch (_) { /* cancelled */ }
+  },
+
+  async panoPickFolder() {
+    try {
+      const folder = await window.api.selectFolder();
+      if (!folder) return;
+      const r = await window.api.sendCommand('list_images_in_folder', { folder });
+      const paths = (r.images || []).map(p => (typeof p === 'string' ? p : p.path)).filter(Boolean);
+      if (!paths.length) { App.toast(t('pepFolderEmpty'), 'warning'); return; }
+      this.panoAddPaths(paths);
+    } catch (e) {
+      App.toast(t('fbLoadFail'), 'error');
+    }
+  },
+
+  panoAddPaths(paths) {
+    if (this._panoBusy) { App.toast(t('composeBusyTip'), 'warning'); return; }
+    const existing = new Set(this.panoCandidates.map(c => this._norm(c.path)));
+    let added = 0;
+    let overflow = false;
+    (paths || []).forEach(p => {
+      if (!p || typeof p !== 'string') return;
+      const norm = this._norm(p);
+      if (existing.has(norm)) return;
+      if (this.panoCandidates.length >= 30) { overflow = true; return; }
+      existing.add(norm);
+      this.panoCandidates.push({ path: p, name: this._name(p), thumb: '' });
+      added += 1;
+    });
+    if (overflow) App.toast(t('composePanoMax30'), 'warning');
+    if (!added) {
+      if ((paths || []).length && !overflow) App.toast(t('composeNoNew'), 'info');
+      return;
+    }
+    this.panoGroups = [];
+    this._renderPanoCandidates();
+    this._renderPanoGroups();
+    this._updatePanoUI();
+    this._loadPanoThumbs();
+    this._invalidatePanoPreview();
+  },
+
+  panoClear() {
+    if (this._panoBusy) { App.toast(t('composeBusyTip'), 'warning'); return; }
+    this.panoCandidates = [];
+    this.panoGroups = [];
+    this._renderPanoCandidates();
+    this._renderPanoGroups();
+    this._updatePanoUI();
+    this._invalidatePanoPreview();
+    this._clearPanoResults();
+  },
+
+  panoMove(idx, dir) {
+    if (this._panoBusy) return;
+    const j = idx + dir;
+    if (idx < 0 || idx >= this.panoCandidates.length || j < 0 || j >= this.panoCandidates.length) return;
+    const arr = this.panoCandidates;
+    const tmp = arr[idx]; arr[idx] = arr[j]; arr[j] = tmp;
+    this.panoGroups = [];
+    this._renderPanoCandidates();
+    this._renderPanoGroups();
+    this._updatePanoUI();
+    this._invalidatePanoPreview();
+  },
+
+  panoRemove(idx) {
+    if (this._panoBusy) return;
+    if (idx < 0 || idx >= this.panoCandidates.length) return;
+    this.panoCandidates.splice(idx, 1);
+    this.panoGroups = [];
+    this._renderPanoCandidates();
+    this._renderPanoGroups();
+    this._updatePanoUI();
+    this._invalidatePanoPreview();
+  },
+
+  async panoSortByTime() {
+    if (this._panoBusy) return;
+    if (this.panoCandidates.length < 2) return;
+    try {
+      const r = await window.api.sendCommand('detect_panorama_groups', {
+        paths: this._panoPaths(),
+      });
+      if (!r || r.error) throw new Error(this._panoErrText(r) || 'failed');
+      const order = (r.photos || []).map(x => x.path);
+      if (!order.length) return;
+      const byNorm = new Map(this.panoCandidates.map(c => [this._norm(c.path), c]));
+      const sorted = [];
+      order.forEach(p => {
+        const c = byNorm.get(this._norm(p));
+        if (c) { sorted.push(c); byNorm.delete(this._norm(p)); }
+      });
+      byNorm.forEach(c => sorted.push(c));
+      this.panoCandidates = sorted;
+      this.panoGroups = [];
+      this._renderPanoCandidates();
+      this._renderPanoGroups();
+      this._updatePanoUI();
+      this._invalidatePanoPreview();
+      App.toast(t('composePanoSorted'), 'success');
+    } catch (e) {
+      App.toast(t('composePanoSortFail') + (e.message || ''), 'error');
+    }
+  },
+
+  _renderPanoCandidates() {
+    const wrap = this._$('compose-pano-candidates');
+    if (!wrap) return;
+    const n = this.panoCandidates.length;
+    const cnt = this._$('compose-pano-cand-count');
+    if (cnt) cnt.textContent = String(n);
+    if (!n) {
+      wrap.innerHTML = `<div class="compose-cand-empty"><i class="ph ph-panorama"></i> <span>${this._esc(t('composePanoCandEmpty'))}</span></div>`;
+      return;
+    }
+    wrap.innerHTML = this.panoCandidates.map((c, i) => {
+      const src = this._thumbSrc(c);
+      return `<div class="compose-cand pano-cand" data-pi="${i}" title="${this._esc(c.path)}">
+        <span class="pano-cand-order">${i + 1}</span>
+        <span class="compose-cand-thumb">${src
+          ? `<img src="${src}" loading="lazy" onerror="this.style.display='none'">`
+          : ''}<i class="ph ph-image"${src ? ' style="display:none"' : ''}></i></span>
+        <span class="compose-cand-name">${this._esc(c.name)}</span>
+        <span class="pano-cand-actions">
+          <button type="button" class="pano-cand-btn" data-pact="up" ${i === 0 ? 'disabled' : ''} title="${this._esc(t('composePanoMoveUp'))}"><i class="ph ph-arrow-up"></i></button>
+          <button type="button" class="pano-cand-btn" data-pact="down" ${i === n - 1 ? 'disabled' : ''} title="${this._esc(t('composePanoMoveDown'))}"><i class="ph ph-arrow-down"></i></button>
+          <button type="button" class="pano-cand-btn" data-pact="remove" title="${this._esc(t('composePanoRemove'))}"><i class="ph ph-x"></i></button>
+        </span>
+      </div>`;
+    }).join('');
+  },
+
+  async _loadPanoThumbs() {
+    if (this._panoThumbsLoading) return;
+    const need = this.panoCandidates.filter(c => !c.thumb);
+    if (!need.length) return;
+    this._panoThumbsLoading = true;
+    try {
+      for (let i = 0; i < need.length; i += 40) {
+        const batch = need.slice(i, i + 40);
+        try {
+          const r = await window.api.sendCommand('get_thumbnails', {
+            paths: batch.map(c => c.path),
+          });
+          if (r && r.thumbs) {
+            Object.entries(r.thumbs).forEach(([p, th]) => {
+              const c = this.panoCandidates.find(x => x.path === p);
+              if (c) c.thumb = th;
+            });
+          }
+        } catch (_) { /* keep placeholder */ }
+      }
+    } finally {
+      this._panoThumbsLoading = false;
+    }
+    this._renderPanoCandidates();
+    if (this.panoGroups.length) this._renderPanoGroups();
+  },
+
+  async panoDetectGroups() {
+    if (this._panoBusy) return;
+    const paths = this._panoPaths();
+    if (paths.length < 2) { App.toast(t('composePanoNeed2'), 'warning'); return; }
+    const btn = this._$('compose-pano-detect');
+    if (btn) btn.disabled = true;
+    try {
+      const r = await window.api.sendCommand('detect_panorama_groups', { paths });
+      if (!r || r.error) throw new Error(this._panoErrText(r) || 'failed');
+      this.panoGroups = (r.groups || []).map(g => ({ ...g }));
+      this._renderPanoGroups();
+      if (!this.panoGroups.length) {
+        App.toast(t('composePanoNoGroups'), 'warning');
+      } else {
+        App.toast(t('composePanoDetectOk', {
+          groups: this.panoGroups.length,
+          photos: this.panoGroups.reduce((s, g) => s + (g.paths || []).length, 0),
+        }), 'success');
+      }
+    } catch (e) {
+      App.toast(t('composeDetectFail') + (e.message || ''), 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+      this._updatePanoUI();
+    }
+  },
+
+  _renderPanoGroups() {
+    const wrap = this._$('compose-pano-groups');
+    if (!wrap) return;
+    const n = this.panoGroups.length;
+    const cnt = this._$('compose-pano-group-count');
+    if (cnt) cnt.textContent = String(n);
+    if (!n) { wrap.innerHTML = ''; return; }
+    wrap.innerHTML = this.panoGroups.map((g, gi) => {
+      const thumbs = (g.paths || []).map(p => {
+        const c = this.panoCandidates.find(x => this._norm(x.path) === this._norm(p));
+        const src = c ? this._thumbSrc(c) : '';
+        return `<span class="compose-gthumb" title="${this._esc(this._name(p))}">${src
+          ? `<img src="${src}" loading="lazy" onerror="this.style.display='none'">` : ''}<i class="ph ph-image"${src ? ' style="display:none"' : ''}></i></span>`;
+      }).join('');
+      const meta = [t('composeGroupCount', { n: g.count || (g.paths || []).length })];
+      if (g.overlap_min != null) meta.push(t('composePanoGroupOverlap', { v: Math.round(Number(g.overlap_min) * 100) }));
+      if (g.focal_mm != null) meta.push(t('composePanoGroupFocal', { v: Math.round(Number(g.focal_mm)) }));
+      if (g.time_span != null) meta.push(t('composeGroupSpan', { v: Number(g.time_span).toFixed(1) }));
+      return `<div class="compose-group" data-pgi="${gi}">
+        <div class="compose-group-head">
+          <span class="compose-group-title">${this._esc(t('composePanoGroupTitle', { i: gi + 1 }))}</span>
+          <span class="compose-group-meta">${this._esc(meta.join(' · '))}</span>
+          <span style="flex:1"></span>
+          <button class="btn btn-primary btn-sm" data-pgact="use"><i class="ph ph-check"></i> ${this._esc(t('composePanoUseGroup'))}</button>
+        </div>
+        <div class="compose-group-thumbs">${thumbs}</div>
+        <div class="compose-group-names">${this._esc((g.paths || []).map(p => this._name(p)).join('  ·  '))}</div>
+      </div>`;
+    }).join('');
+    this._loadPanoThumbs();
+  },
+
+  panoUseGroup(gi) {
+    if (this._panoBusy) return;
+    const g = this.panoGroups[gi];
+    if (!g || !Array.isArray(g.paths)) return;
+    const byNorm = new Map(this.panoCandidates.map(c => [this._norm(c.path), c]));
+    const picked = [];
+    g.paths.forEach(p => {
+      const c = byNorm.get(this._norm(p)) || { path: p, name: this._name(p), thumb: '' };
+      picked.push(c);
+    });
+    this.panoCandidates = picked.slice(0, 30);
+    this.panoGroups = [];
+    this._renderPanoCandidates();
+    this._renderPanoGroups();
+    this._loadPanoThumbs();
+    this._updatePanoUI();
+    this._invalidatePanoPreview();
+    App.toast(t('composePanoGroupUsed', { n: this.panoCandidates.length }), 'success');
+  },
+
+  _setPanoProjection(mode) {
+    const valid = ['auto', 'cylindrical', 'spherical', 'perspective'];
+    this.panoProjection = valid.includes(mode) ? mode : 'auto';
+    this._syncPanoParamsUI();
+    this._invalidatePanoPreview();
+  },
+
+  _syncPanoParamsUI() {
+    document.querySelectorAll('#compose-pano-projections .compose-mode').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.pmode === this.panoProjection);
+    });
+    const dest = this._$('compose-pano-dest');
+    if (dest) dest.value = this._panoDest || '';
+  },
+
+  _panoParams() {
+    const cropEl = this._$('compose-pano-autocrop');
+    const expEl = this._$('compose-pano-expmatch');
+    return {
+      projection: this.panoProjection || 'auto',
+      auto_crop: cropEl ? !!cropEl.checked : true,
+      exposure_match: expEl ? !!expEl.checked : true,
+    };
+  },
+
+  _updatePanoUI() {
+    const n = this.panoCandidates.length;
+    const startBtn = this._$('compose-pano-start');
+    if (startBtn) startBtn.disabled = this._panoBusy || n < 2 || n > 30;
+    const prevBtn = this._$('compose-pano-preview-btn');
+    if (prevBtn) prevBtn.disabled = this._panoPreviewBusy || this._panoBusy || n < 2 || n > 30;
+    const cancelBtn = this._$('compose-pano-cancel');
+    if (cancelBtn) cancelBtn.classList.toggle('hidden', !this._panoBusy);
+    const detectBtn = this._$('compose-pano-detect');
+    if (detectBtn) detectBtn.disabled = this._panoBusy || n < 2;
+  },
+
+  _invalidatePanoPreview() {
+    const img = this._$('compose-pano-preview-img');
+    const empty = this._$('compose-pano-preview-empty');
+    const info = this._$('compose-pano-preview-info');
+    if (img) { img.classList.add('hidden'); img.removeAttribute('src'); }
+    if (empty) {
+      empty.classList.remove('hidden');
+      empty.innerHTML = `<i class="ph ph-image"></i><span>${this._esc(t('composePanoPreviewEmpty'))}</span>`;
+    }
+    if (info) info.textContent = '';
+  },
+
+  _panoProjName(proj) {
+    const key = {
+      auto: 'composePanoProjAuto', cylindrical: 'composePanoProjCylindrical',
+      spherical: 'composePanoProjSpherical', perspective: 'composePanoProjPerspective',
+    }[proj] || 'composePanoProjAuto';
+    return t(key);
+  },
+
+  _panoFocalSrcName(src) {
+    const key = {
+      exif: 'composePanoFocalExif', estimated: 'composePanoFocalEstimated',
+    }[src] || 'composePanoFocalDefault';
+    return t(key);
+  },
+
+  _panoErrText(r) {
+    if (!r) return '';
+    const code = r.code || '';
+    const map = {
+      need_two: 'panoErrNeedTwo', too_many: 'panoErrTooMany', no_opencv: 'panoErrNoOpencv',
+      decode_failed: 'panoErrDecodeFailed', disconnected: 'panoErrDisconnected',
+      low_overlap: 'panoErrLowOverlap', too_large: 'panoErrTooLarge',
+      cancelled: 'panoErrCancelled', write_failed: 'panoErrWriteFailed',
+      bad_params: 'panoErrBadParams', stitch_failed: 'panoErrStitchFailed',
+    };
+    if (typeof I18N !== 'undefined' && I18N.current === 'zh' && r.error) return r.error;
+    if (code && map[code]) return t(map[code]);
+    return r.error || '';
+  },
+
+  _panoTaskLabel() { return t('composeTitle') + ' · ' + t('composeTabPano'); },
+
+  async panoPreview() {
+    if (this._panoPreviewBusy || this._panoBusy) return;
+    const paths = this._panoPaths();
+    if (paths.length < 2) { App.toast(t('composePanoNeed2'), 'warning'); return; }
+    this._panoPreviewBusy = true;
+    this._updatePanoUI();
+    const empty = this._$('compose-pano-preview-empty');
+    const img = this._$('compose-pano-preview-img');
+    const info = this._$('compose-pano-preview-info');
+    if (empty) {
+      empty.classList.remove('hidden');
+      empty.innerHTML = `<i class="ph ph-spinner"></i> <span>${this._esc(t('composePreviewing'))}</span>`;
+    }
+    try {
+      const p = this._panoParams();
+      const taskId = 'panoprev-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const r = await window.api.sendCommand('merge_panorama_preview', {
+        paths, projection: p.projection, auto_crop: p.auto_crop,
+        exposure_match: p.exposure_match, task_id: taskId,
+      });
+      if (!r || r.error || !r.preview) throw new Error(this._panoErrText(r) || 'preview failed');
+      if (img) { img.src = r.preview; img.classList.remove('hidden'); }
+      if (empty) empty.classList.add('hidden');
+      try { img && img.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
+      if (info) {
+        const bits = [];
+        if (r.est) bits.push(t('composePanoInfoEst', { w: r.est.width, h: r.est.height }));
+        if (r.projection_used) bits.push(t('composePanoInfoProj', { proj: this._panoProjName(r.projection_used) }));
+        if (r.focal_mm != null) bits.push(t('composePanoInfoFocal', {
+          mm: Math.round(r.focal_mm), src: this._panoFocalSrcName(r.focal_src),
+        }));
+        if (r.overlap_min != null) bits.push(t('composePanoInfoOverlap', { pct: Math.round(r.overlap_min * 100) }));
+        info.textContent = bits.join(' · ');
+        if (r.warnings && r.warnings.length) info.textContent += '  ⚠ ' + r.warnings.join('；');
+      }
+    } catch (e) {
+      if (empty) {
+        empty.classList.remove('hidden');
+        empty.innerHTML = `<i class="ph ph-warning"></i> <span>${this._esc(t('composePreviewFail'))}</span>`;
+      }
+      App.toast(t('composePreviewFail') + (e.message || ''), 'error');
+    } finally {
+      this._panoPreviewBusy = false;
+      this._updatePanoUI();
+    }
+  },
+
+  async panoStart() {
+    if (this._panoBusy) return;
+    const paths = this._panoPaths();
+    if (paths.length < 2) { App.toast(t('composePanoNeed2'), 'warning'); return; }
+    const p = this._panoParams();
+    const projName = this._panoProjName(p.projection);
+    const ok = await Modal.showConfirm(
+      t('composeStart'),
+      t('composePanoConfirm', {
+        n: paths.length, proj: projName,
+        dest: this._panoDest || t('composeDestDefault'),
+      })
+    );
+    if (!ok) return;
+    this._panoBusy = true;
+    this._clearPanoResults();
+    const taskId = 'pano-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    this._panoActiveTask = taskId;
+    const prog = this._$('compose-pano-progress');
+    const fill = this._$('compose-pano-progress-fill');
+    const ptext = this._$('compose-pano-progress-text');
+    if (prog) prog.classList.remove('hidden');
+    if (fill) fill.style.width = '0%';
+    if (ptext) ptext.textContent = t('composePanoProgressPrepare');
+    const act = (typeof Activity !== 'undefined')
+      ? Activity.start({
+        title: this._panoTaskLabel(),
+        detail: t('composePanoBatchDetail', { n: paths.length, proj: projName }),
+        total: paths.length, cancelable: true,
+        onCancel: () => {
+          window.api.sendCommand('cancel_batch_task', { task_id: taskId }).catch(() => {});
+        },
+      })
+      : '';
+    this._updatePanoUI();
+    try {
+      const r = await window.api.sendCommand('merge_panorama', {
+        paths, dest_dir: this._panoDest || '', projection: p.projection,
+        auto_crop: p.auto_crop, exposure_match: p.exposure_match, task_id: taskId,
+      });
+      if (!r || r.error) {
+        if (r && (r.cancelled || r.code === 'cancelled')) {
+          App.toast(t('composeDoneCancelled', { ok: 0, fail: 0 }), 'warning');
+          if (act && typeof Activity !== 'undefined' && Activity.markCancelled) Activity.markCancelled(act);
+          return;
+        }
+        throw new Error(this._panoErrText(r) || 'failed');
+      }
+      const msg = t('composePanoDone', { n: r.count || paths.length, w: r.width, h: r.height });
+      App.toast(msg, 'success');
+      if (act && typeof Activity !== 'undefined') {
+        Activity.finish(act, { detail: t('composePanoDoneShort', { w: r.width, h: r.height }) });
+      }
+      this._renderPanoResults([r]);
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      App.toast(t('composeFail') + msg, 'error');
+      if (act && typeof Activity !== 'undefined') Activity.fail(act, msg);
+    } finally {
+      this._panoBusy = false;
+      this._panoActiveTask = '';
+      if (prog) prog.classList.add('hidden');
+      this._updatePanoUI();
+    }
+  },
+
+  async panoCancel() {
+    if (!this._panoBusy || !this._panoActiveTask) return;
+    try {
+      await window.api.sendCommand('cancel_batch_task', { task_id: this._panoActiveTask });
+      const ptext = this._$('compose-pano-progress-text');
+      if (ptext) ptext.textContent = t('composeCancelling');
+    } catch (_) { /* ignore */ }
+  },
+
+  _onPanoProgress(data) {
+    if (!this._panoBusy) return;
+    if (data.task_id && this._panoActiveTask && data.task_id !== this._panoActiveTask) return;
+    const fill = this._$('compose-pano-progress-fill');
+    const ptext = this._$('compose-pano-progress-text');
+    const phase = data.phase || '';
+    const done = data.done || 0;
+    const total = data.total || 1;
+    let ratio = total > 0 ? Math.min(1, done / total) : 0;
+    if (phase === 'encode') ratio = 1;
+    if (fill) fill.style.width = Math.round(ratio * 100) + '%';
+    if (ptext) {
+      const key = {
+        decode: 'composePanoPhaseDecode', match: 'composePanoPhaseMatch',
+        estimate: 'composePanoPhaseEstimate', warp: 'composePanoPhaseWarp',
+        blend: 'composePanoPhaseBlend', encode: 'composePanoPhaseEncode',
+        group: 'composePanoPhaseGroup',
+      }[phase];
+      if (key) ptext.textContent = t(key, { done, total });
+      else if (phase === 'done') ptext.textContent = t('composePanoPhaseDone');
+    }
+  },
+
+  _clearPanoResults() {
+    const el = this._$('compose-pano-results');
+    if (el) el.innerHTML = '';
+  },
+
+  _renderPanoResults(results) {
+    const el = this._$('compose-pano-results');
+    if (!el) return;
+    el.innerHTML = (results || []).map((r) => {
+      const preview = r.path || '';
+      const tiff = r.tiff_path || preview;
+      const src = preview ? `local-image://x/?p=${encodeURIComponent(preview)}` : '';
+      const warn = (r.warnings && r.warnings.length)
+        ? `<div class="compose-result-warn">⚠ ${this._esc(r.warnings.join('；'))}</div>` : '';
+      const projName = this._panoProjName(r.projection_used || '');
+      return `<div class="compose-result-item" data-preview="${this._esc(preview)}" data-reveal="${this._esc(tiff || preview)}">
+        <div class="compose-result-thumb">${src
+          ? `<img src="${src}" loading="lazy" onerror="this.style.display='none'">`
+          : '<i class="ph ph-panorama"></i>'}</div>
+        <div class="compose-result-body">
+          <div class="compose-result-title"><i class="ph ph-check-circle"></i> ${this._esc(t('composePanoResultTitle', { proj: projName }))}
+            <span class="badge">16-bit</span> <span class="badge">${r.width || '?'}×${r.height || '?'}</span>
+            <span class="badge">${this._esc(t('composeStackCountBadge', { n: r.count || 0 }))}</span></div>
+          <div class="compose-result-path" title="${this._esc(tiff)}">${this._esc(tiff)}</div>
+          ${warn}
+          <div class="compose-result-actions">
+            <button class="btn btn-outline btn-sm" data-ract="reveal"><i class="ph ph-folder-open"></i> ${this._esc(t('catReveal'))}</button>
+            <button class="btn btn-primary btn-sm" data-ract="edit"><i class="ph ph-sliders-horizontal"></i> ${this._esc(t('composeOpenInRetouch'))}</button>
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+    try { if (results && results.length) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (_) {}
+    if (!el.dataset.bound) {
+      el.dataset.bound = '1';
+      el.addEventListener('click', (e) => {
+        const item = e.target.closest('.compose-result-item');
+        if (!item || !item.dataset.preview) return;
+        const path = item.dataset.preview;
+        const revealPath = item.dataset.reveal || path;
+        const act = e.target.closest('[data-ract]');
+        if (!act) return;
+        if (act.dataset.ract === 'reveal') {
+          window.api.showItemInFolder(revealPath);
+        } else if (act.dataset.ract === 'edit') {
+          if (typeof Workbench !== 'undefined') {
+            Workbench.addPhotos([{ path, name: this._name(path), ext: (path.split('.').pop() || '').toLowerCase(), thumb: '' }],
+              { source: 'pano', active: path, selectAdded: true });
           }
           App.setPage('photo-edit');
           if (typeof PhotoEditPage !== 'undefined' && PhotoEditPage._openEditor) {
