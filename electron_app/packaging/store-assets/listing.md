@@ -1,8 +1,8 @@
-# Microsoft Store 上架材料 — LensPilot v0.12.1
+# Microsoft Store 上架材料 — LensPilot v0.13.0
 
 > Partner Center 提交流程见文末「操作清单」。素材：`store-logo-300x300.png`、
-> `hero-1920x1080-zh/en.png`、`../msix/Assets/`（包内磁贴图标）。截图见「截图」章节（v0.12.1 需重拍）。
-> 本次 0.12.1 更新已把简短说明 / 完整描述 / 20 条产品功能 / 更新说明 / 关键词更新到包含 HDR、RAW 堆栈、四色轮、透视校准；更新说明同时列出 0.12.1 验收修复项（商店当前上架为 0.11.0，本次直接提交 0.12.1.0）。
+> `hero-1920x1080-zh/en.png`、`../msix/Assets/`（包内磁贴图标）。截图见「截图」章节（0.13.0 沿用 v0.12.1 已上传截图，不重拍）。
+> 本次 0.13.0 更新把简短说明 / 完整描述 / 20 条产品功能 / 更新说明 / 关键词更新到包含全景拼接（商店当前上架为 0.12.1，本次提交 0.13.0.0）。**按发布决定：0.13.0 不重拍商店截图、不重制宣传片，沿用 v0.12.1 的中英文各 10 张 1920×1080 截图。**
 
 ---
 
@@ -13,7 +13,7 @@
 **商店显示名**：LensPilot - AI 摄影师工作流
 
 **简短说明（搜索结果摘要）**：
-AI 摄影师工作流软件：智能选片、一键修图、HDR 合成、RAW 堆栈、四色轮调色、透视校准与客户交付。开源免费，AI 全部本地运行，照片不出你的电脑。
+AI 摄影师工作流软件：智能选片、一键修图、HDR 合成、RAW 堆栈、全景拼接、四色轮调色、透视校准与客户交付。开源免费，AI 全部本地运行，照片不出你的电脑。
 
 **完整描述**：
 
@@ -48,6 +48,7 @@ LensPilot 把摄影师从拷卡到交付的完整流程装进一个桌面应用�
 【合成工作区】
 · 包围曝光 HDR：自动识别包围组、手持自动对齐、去鬼影、10-bit 精度输出（16-bit TIFF + JPEG 预览）
 · RAW / 照片堆栈：平均 / 中值 / 最大值 / 最小值，RAW 原生 16-bit 线性输入，输出 16-bit TIFF + JPEG + 堆栈配方
+· 全景拼接：多张重叠照片自动识别全景组并排序，自动配准；自动 / 圆柱 / 球面 / 平面投影、曝光匹配、接缝融合与自动裁边；RAW 16-bit 线性输入，输出 16-bit TIFF + JPEG + 配方
 · 预览与正式合成走同一引擎，进度可取消，绝不覆盖原图
 
 【数字员工 / 自动化】
@@ -89,20 +90,19 @@ LensPilot 把摄影师从拷卡到交付的完整流程装进一个桌面应用�
 13. 局部调整支持线性、径向、笔刷、亮度、颜色、天空、主体与背景蒙版，并可加选/减选笔刷精修。
 14. 镜头校正包含畸变、倍率色差与暗角补偿；污点修复、仿制图章与红眼校正让人像清理不用换软件。
 15. 批量导出支持 JPEG/TIFF/PNG、尺寸、色彩空间、文字或图片水印，可中断续跑。
-16. 新增「合成」工作区：包围曝光 HDR 一键合成（10-bit 精度、手持自动对齐、去鬼影、自动分组与批量）。
-17. RAW/照片堆栈支持平均、中值、最大值、最小值四种模式，RAW 原生 16-bit 线性输入，输出 16-bit TIFF + JPEG 与堆栈配方。
+16. 「合成」工作区：包围曝光 HDR 一键合成（10-bit 精度、手持自动对齐、去鬼影、自动分组与批量）与 RAW/照片堆栈（平均/中值/最大值/最小值，16-bit TIFF + JPEG + 配方）。
+17. 全景拼接：多张有重叠的照片自动识别全景组并排序、自动配准；支持自动 / 圆柱 / 球面 / 平面投影、曝光匹配、接缝融合与自动裁边，输出 16-bit TIFF + JPEG + 配方。
 18. 透视校准自动检测建筑竖直轮廓并联合校正 roll，支持垂直/水平透视、透视缩放、自动裁边与构图网格。
 19. 调色面板新增类达芬奇 2×2 四色轮（阴影/中间调/高光/全局 Offset，OKLab 感知空间）与升级版八色混色器，保留旧三向滑杆兼容。
 20. 联机拍摄、云端相册交付与客户在线选片；AI 全部本地运行，代码 GPL-3.0 开源。
 
-**更新说明（v0.12.1）**：
-- 0.12 新功能：新增「合成」工作区——包围曝光 HDR 合成（10-bit 精度，自动对齐、去鬼影、自动分组、批量/进度/取消）与 RAW/照片堆栈（平均/中值/最大值/最小值，RAW 16-bit 线性输入，16-bit TIFF + JPEG 预览）。
-- 0.12 新功能：透视校准（自动垂直：建筑竖直轮廓 + roll 联合校正；垂直/水平透视、透视缩放、自动裁边与构图网格）；调色面板类达芬奇 2×2 四色轮（阴影/中间调/高光/全局 Offset，OKLab）与八色混色器，保留旧三向滑杆兼容。
-- 0.12 工作流：批量修图修复字段泄漏（默认只复制调色，字段可选）、当前批次持久化、可见撤销记录、临时导出与导出标记、批量导出星级筛选、快捷导入（多选/拖拽/后台元数据）、修图页批量 AI 定调与分页缩略图。
-- 0.12.1 修复首次使用体验：登录/注册弹窗可「稍后再说」/Esc/点遮罩返回；首次模型下载改为可后台进行的非阻塞进度卡片与底栏进度指示，不再全屏遮挡；Toast 移到导航栏下方并支持点击穿透，不再挡住窗口关闭与编辑器按钮；本地首次启动自动显示可跳过的三步引导，启动时不再突然弹出模型版本选择框；未选文件夹时禁用「开始筛选」；界面语言切换同步 `<html lang>`。
+**更新说明（v0.13.0）**：
+- 新增「全景拼接」（合成工作区）：多张有重叠的照片自动合成全景图——按拍摄时间 / 相机 / 焦距 / 邻接重叠度自动识别全景组并排序，自动配准；支持自动 / 圆柱 / 球面 / 平面投影；线性域曝光匹配、接缝融合与自动裁边。
+- RAW 16-bit 线性输入 → 16-bit TIFF + JPEG 预览 + 配方 JSON；冲突自动编号、绝不覆盖原图；低分辨率预览不写文件，全分辨率合成带进度/取消并支持批量；合成页新增全景四步面板，修图页勾选照片点「全景拼接」直达并预填。
+- 包含 0.12.1 / 0.12.0 全部功能（HDR 合成、RAW/照片堆栈、四色轮、透视校准）与首次使用体验修复；覆盖安装保留登录状态、目录库、工作台与已有编辑记录。
 
 **关键词（7 个，每个 ≤30 字符）**：
-摄影修图 / AI选片 / RAW堆栈 / HDR合成 / 照片调色 / 批量修图 / 透视校准
+摄影修图 / AI选片 / RAW堆栈 / HDR合成 / 全景拼接 / 照片调色 / 批量修图
 
 **类别**：照片和视频（Photo & video）
 **子类别**：实用工具 / 工具（若商店后台允许改选「照片编辑」可提升摄影类目发现性；不改不影响提交）
@@ -116,7 +116,7 @@ LensPilot 把摄影师从拷卡到交付的完整流程装进一个桌面应用�
 **Store display name**: LensPilot - AI Photo Workflow
 
 **Short description**:
-AI workflow for photographers: smart culling, one-click retouching, HDR merging, RAW stacking, color wheels, perspective calibration and client delivery. Free & open source. All AI runs locally — your photos never leave your PC.
+AI workflow for photographers: smart culling, one-click retouching, HDR merging, RAW stacking, panorama stitching, color wheels, perspective calibration and client delivery. Free & open source. All AI runs locally — your photos never leave your PC.
 
 **Description**:
 
@@ -151,6 +151,7 @@ LensPilot puts the whole photographer workflow — import, catalog, AI culling, 
 [Compose]
 · Exposure-bracket HDR merge: auto bracket grouping, handheld auto alignment, deghosting, 10-bit output (16-bit TIFF + JPEG preview)
 · RAW/photo stacking: average / median / maximum / minimum, native 16-bit linear RAW input, 16-bit TIFF + JPEG + stack recipe
+· Panorama stitching: auto-detect and order panorama groups, auto-register overlapping photos; auto / cylindrical / spherical / perspective projection, exposure matching, seam blending and auto crop; native 16-bit linear RAW input, 16-bit TIFF + JPEG + recipe
 · Preview and final merge share one engine; progress is cancelable and source files are never overwritten
 
 [Digital Employee / Automation]
@@ -192,19 +193,18 @@ LensPilot puts the whole photographer workflow — import, catalog, AI culling, 
 13. Local adjustments include linear, radial, brush, luminance, color, sky, subject and background masks, with add/subtract brush refinement.
 14. Lens correction covers distortion, lateral chromatic aberration and vignetting; spot healing, clone stamp and red-eye correction keep portrait cleanup inside the app.
 15. Batch export supports JPEG/TIFF/PNG, size, color space and text or image watermarks, and can be interrupted and resumed.
-16. New Compose workspace: exposure-bracket HDR merge with 10-bit precision, handheld auto alignment, deghosting, auto grouping and batch processing.
-17. RAW/photo stacking with average, median, maximum and minimum modes, native 16-bit linear RAW input, and 16-bit TIFF + JPEG output with a stack recipe.
+16. Compose workspace: exposure-bracket HDR merge (10-bit precision, handheld auto alignment, deghosting, auto grouping, batch) and RAW/photo stacking (average/median/maximum/minimum, 16-bit TIFF + JPEG + recipe).
+17. Panorama stitching: auto-detect and order overlapping photo groups, auto-register; auto / cylindrical / spherical / perspective projection, exposure matching, seam blending and auto crop; 16-bit TIFF + JPEG + recipe output.
 18. Perspective calibration detects building verticals and roll, with vertical/horizontal perspective, scale, auto crop and composition grid.
 19. DaVinci-style 2×2 color wheels (shadows / midtones / highlights / global offset in OKLab) plus an upgraded 8-range color mixer, with legacy 3-way sliders kept compatible.
 20. Tethered shooting, cloud album delivery and client online proofing; all AI runs locally and the code is GPL-3.0 open source.
 
-**What's new (v0.12.1)**:
-- New in 0.12: Compose workspace — exposure-bracket HDR merge (10-bit precision, auto alignment, deghost, auto grouping, batch with progress/cancel) and RAW/photo stacking (average/median/maximum/minimum, native 16-bit linear RAW, 16-bit TIFF + JPEG preview).
-- New in 0.12: Perspective calibration (auto vertical with building verticals + roll, vertical/horizontal perspective, scale, auto crop and composition grid); DaVinci-style 2×2 color wheels (shadows/midtones/highlights/global offset in OKLab) and an upgraded 8-range color mixer, keeping legacy 3-way sliders compatible.
-- Improved in 0.12: batch editing fixes (tone-only default with selectable field groups), persistent current batch, visible undo history, temporary export and export marks with star filters, faster drag/multi-folder import with background metadata, batch AI tone on the retouch page and paginated grids.
-- Fixed in 0.12.1: the login/register overlay can be dismissed via "Not now", Esc or clicking the backdrop; the first-run AI model download is now a closable, non-blocking progress card with a status-bar progress chip (no full-screen blocker); toasts moved below the title bar and navigation bar and pass clicks through so window/editor buttons are never blocked; first launch in local mode shows the skippable 3-step onboarding and no longer pops up a model-version dialog (defaults to ONNX CPU in the background); "Start Culling" stays disabled until a folder is selected; switching UI language now updates `<html lang>`.
+**What's new (v0.13.0)**:
+- New Panorama Stitching in the Compose workspace: automatically stitch overlapping photos into a panorama — detect and order panorama groups by capture time, camera, focal length and adjacent overlap, auto-register, choose auto / cylindrical / spherical / perspective projection, match exposure in linear space, blend seams and auto crop.
+- Native 16-bit linear RAW input → 16-bit TIFF + JPEG preview + recipe JSON; unique output names never overwrite originals; low-resolution preview writes no files; full-resolution stitching has progress and cancel, with batch support; new 4-step panorama panel in Compose, and the Retouch page Panorama button jumps there with selected photos prefilled.
+- Includes all features and fixes from 0.12.1 / 0.12.0 (HDR merge, RAW/photo stacking, color wheels, perspective calibration, first-run UX fixes); existing login state, catalog, workbench batches and edits are preserved on upgrade.
 
-**Keywords**: photo editing / AI culling / RAW stacking / HDR merge / color grading / batch edit / perspective fix
+**Keywords**: photo editing / AI culling / RAW stacking / HDR merge / panorama stitching / color grading / batch edit
 
 **Category**: Photo & video
 **Subcategory**: Utilities & tools (Photo editing if editable in Partner Center; optional)
@@ -275,21 +275,21 @@ Bundled third-party open-source components remain under their respective license
 ### 提交流程（v0.12.0 更新已上架应用）
 
 1. **Partner Center**：应用和服务 → `Lenspilot灵摄` → 提交更新（新建提交）。
-2. **软件包**：上传 `D:\lenspilot\package\LensPilot_0.12.1.0_x64.msix`（设备家族 Windows.Desktop；架构 x64；包含 0.12.0 全部功能 + 0.12.1 验收修复；无需再上传 0.12.0 的 MSIX）。
+2. **软件包**：上传 `D:\lenspilot\package\LensPilot_0.13.0.0_x64.msix`（设备家族 Windows.Desktop；架构 x64；包含 0.13.0 全景拼接 + 0.12.x 全部功能与修复；无需再上传旧版 MSIX）。
 3. **商店一览**：zh-CN 与 en-US 分别更新下列字段（其余字段沿用首次提交，不改）：
-   - **简短说明 / Short description** → 用上文 0.12.1 版本
-   - **完整描述 / Description** → 用上文 0.12.1 版本（含「合成工作区」「四色轮与透视」）
-   - **产品功能（20 条）/ Product features (20)** → 用上文 0.12.1 版本
-   - **更新说明 / What's new** → 用上文「更新说明（v0.12.1）」/「What's new (v0.12.1)」
-   - **关键词 / Keywords** → 用上文 0.12.1 版本
-4. **截图**：上传用 0.12.1 修复版重拍的中文/英文各 10 张 PNG 1920×1080（见「截图」章节；现有 5 张为 0.11.0 旧界面，全部替换）。
+   - **简短说明 / Short description** → 用上文 0.13.0 版本（含全景拼接）
+   - **完整描述 / Description** → 用上文 0.13.0 版本（含「合成工作区」全景拼接）
+   - **产品功能（20 条）/ Product features (20)** → 用上文 0.13.0 版本
+   - **更新说明 / What's new** → 用上文「更新说明（v0.13.0）」/「What's new (v0.13.0)」
+   - **关键词 / Keywords** → 用上文 0.13.0 版本
+4. **截图**：**0.13.0 不重拍，直接沿用 0.12.1 已上传的中文/英文各 10 张 PNG 1920×1080**（见「截图」章节；商店后台已有则无需改动）。
 5. **其他字段**：定价、市场、隐私问卷、年龄分级、系统要求、能力等保持不变。
-6. **认证备注**（英文，私有）：沿用下方段落；如审核员问及新功能，可用「HDR merging, stacking, perspective correction and color wheels run entirely locally with no additional downloads or accounts.」回答。测试账号密码只填 Partner Center 私有备注，**绝不写入仓库或文档**。
+6. **认证备注**（英文，私有）：沿用下方段落；如审核员问及新功能，可用「HDR merging, stacking, panorama stitching, perspective correction and color wheels run entirely locally with no additional downloads or accounts.」回答。测试账号密码只填 Partner Center 私有备注，**绝不写入仓库或文档**。
 7. **提交认证**：一般 24–48 小时；被拒按报告修复后重新提交。
 
 ### 认证备注（英文，直接粘贴）
 
-> LensPilot is a free open-source (GPL-3.0) desktop app for photographers, packaged as MSIX (desktop bridge, full trust). All app features work fully offline and without any account. On first use it downloads its AI scoring model (~45MB, CPU edition) from the developer's own server over HTTPS; the download runs in the background and never blocks the app. The built-in AI assistant uses a local LLM bundled with the app and needs no API key. HDR merging, stacking, perspective correction and color wheels run entirely locally with no additional downloads or accounts. Tethered shooting (optional, in-app guided) triggers a standard Windows UAC prompt to install a camera driver (libwdi/WinUSB); without a camera or driver the app degrades to folder-watch mode and everything else works. Cloud album delivery needs a free account (2GB storage) — it is optional, and no paid content is gated inside the app. This store build does not self-update: updates are delivered through Microsoft Store.
+> LensPilot is a free open-source (GPL-3.0) desktop app for photographers, packaged as MSIX (desktop bridge, full trust). All app features work fully offline and without any account. On first use it downloads its AI scoring model (~45MB, CPU edition) from the developer's own server over HTTPS; the download runs in the background and never blocks the app. The built-in AI assistant uses a local LLM bundled with the app and needs no API key. HDR merging, stacking, panorama stitching, perspective correction and color wheels run entirely locally with no additional downloads or accounts. Tethered shooting (optional, in-app guided) triggers a standard Windows UAC prompt to install a camera driver (libwdi/WinUSB); without a camera or driver the app degrades to folder-watch mode and everything else works. Cloud album delivery needs a free account (2GB storage) — it is optional, and no paid content is gated inside the app. This store build does not self-update: updates are delivered through Microsoft Store.
 >
 > Test account for review (free tier, cloud features): admin@pilot.com / （填你的审核密码）
 
@@ -297,7 +297,7 @@ Bundled third-party open-source components remain under their respective license
 
 - 全部市场；商店一览只加中文 + 英文；显示名 `Lenspilot灵摄`；Identity：`8DBD4893.Lenspilot` / `CN=790EAA29-BECD-41CC-8403-19746060F17A` / 发布者显示名 `东吴摄影`。
 - 类别：照片和视频 → 实用工具 / 工具；定价免费；包含购买（非 Microsoft 商务）= 是；隐私问卷按已提交内容；年龄分级按已提交内容。
-- 首次提交（0.11.0）已通过认证上架（Store ID `9P3Q56PMRHBB`）；0.12.1 为更新提交，包含 0.12.0 全部新功能与 0.12.1 验收修复，重点是新文案、新截图与 `LensPilot_0.12.1.0_x64.msix` 包版本。
+- 首次提交（0.11.0）已通过认证上架（Store ID `9P3Q56PMRHBB`）；0.12.1 已上架。**0.13.0 为更新提交：新文案（全景拼接）+ `LensPilot_0.13.0.0_x64.msix`；按发布决定不重拍商店截图、不重制宣传片，截图沿用 0.12.1 版本。**
 
 ## 商店图片（Partner Center 字段对应）
 
@@ -313,9 +313,9 @@ Bundled third-party open-source components remain under their respective license
 - 深色底 + 蓝紫渐变品牌线；中文用微软雅黑粗体，英文用 Segoe UI Bold
 - 均为 RGB PNG，无透明通道，符合商店图片要求
 
-## 截图（v0.12.1 重拍：中文 / 英文各 10 张，PNG 1920×1080）
+## 截图（沿用 v0.12.1 重拍版：中文 / 英文各 10 张，PNG 1920×1080）
 
-> **现有截图已过时**：`D:\lenspilot-release\tmp\store_shots\screenshots_{zh,en}\` 下的 5 张生成于 2026-12-13（v0.11.0 界面），顶部导航还没有「修图」「合成」，编辑器面板没有四色轮/透视校准，也没有 HDR/堆栈新功能。**0.12.1 商店更新需要使用 0.12.1 修复版重拍新截图**（商店最多 10 张，全部替换）。
+> **0.13.0 不重拍截图**：继续使用 v0.12.1 的 10 张中文 + 10 张英文截图（`D:\lenspilot-release\tmp\store_shots_0121\screenshots_zh\` 与 `screenshots_en\`）。截图里没有全景面板，但已完成上架审核的其余界面与 0.13.0 一致；如以后需要展示全景，可再补拍。
 >
 > 新截图输出：`D:\lenspilot-release\tmp\store_shots_0121\screenshots_zh\` 与 `screenshots_en\`（脚本在 `store_shots.js` 基础上扩展；**不要**沿用旧目录覆盖旧版以便对比）。
 >
@@ -334,7 +334,7 @@ Bundled third-party open-source components remain under their respective license
 | 9 | `09_mask_sky.png` | 编辑器：天空蒙版 + 蒙版强度/调整面板 |
 | 10 | `10_batch_export.png` | 批量导出：导出标记汇总 +「仅已标记」/最低星级筛选 + 待导出列表与导出设置入口 |
 
-- 拍摄要点：先清空/隔离 data 或预置模型，跳过首启引导；避免 toast 刚出现时截图（0.12.1 已把 toast 移到导航栏下方并点击穿透，但商店截图中不要出现遮挡）；HDR 需要 3 张不同曝光 demo 图、堆栈 5 张同机位 demo 图、透视需要建筑竖线明显的 demo 图、色轮需要高饱和彩色 demo 图。
+- 拍摄要点（v0.12.1 既有）：先清空/隔离 data 或预置模型，跳过首启引导；避免 toast 刚出现时截图；HDR 需要 3 张不同曝光 demo 图、堆栈 5 张同机位 demo 图、透视需要建筑竖线明显的 demo 图、色轮需要高饱和彩色 demo 图。
 - 截图顺序按「素材库 → 修图工作区 → 四色轮 → 透视 → HDR → 堆栈 → AI 选片 → 前后对比 → 蒙版 → 导出」，把 0.12.0 新功能放在前 6 张。
 
 ## 常见审核风险预案
