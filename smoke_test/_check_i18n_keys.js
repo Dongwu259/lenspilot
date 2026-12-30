@@ -149,6 +149,19 @@ const keys = [
   'panoErrNeedTwo', 'panoErrTooMany', 'panoErrNoOpencv', 'panoErrDecodeFailed',
   'panoErrDisconnected', 'panoErrLowOverlap', 'panoErrTooLarge', 'panoErrCancelled',
   'panoErrWriteFailed', 'panoErrBadParams', 'panoErrStitchFailed',
+  // 0.14.0 编辑深度 / LR 写回 / 导出 / 元数据 / 移除
+  'peWhites', 'peBlacks', 'peDetailSection', 'peSharpenAmount', 'peSharpenRadius',
+  'peSharpenDetail', 'peSharpenMasking', 'peNrSection', 'peNrLuminance', 'peNrColor',
+  'peNrDetail', 'peNrContrast', 'peLrExport', 'peLrExportTip', 'peLrExportConfirm',
+  'peLrExportDone', 'peLrExportUnsupported', 'peLrExportFail', 'peSpotRemove',
+  'pexPreset', 'pexPresetCustom', 'pexPresetSave', 'pexPresetSaveTitle', 'pexPresetNamePl',
+  'pexPresetDeleteConfirm', 'pexPresetSaved', 'pexRename', 'pexRenameTemplate', 'pexRenameSeq',
+  'pexRenameHint', 'pexOutSharpen', 'pexOutSharpenOff', 'pexOutSharpenScreen',
+  'pexOutSharpenMatte', 'pexOutSharpenGlossy', 'pexOutSharpenAmount',
+  'pexTiff16Fallback', 'pexDoneNotes',
+  'catMetaSection', 'catMetaTitle', 'catMetaCaption', 'catMetaCreator', 'catMetaCopyright',
+  'catMetaLocation', 'catMetaSaved', 'catMetaApply', 'catMetaApplied', 'catBulkMetaHint',
+  'catKwHierHint',
 ];
 const missing = [];
 for (const k of keys) {

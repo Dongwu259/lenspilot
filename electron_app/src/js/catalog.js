@@ -146,6 +146,12 @@ const Catalog = {
     // 检查器
     $('cat-kw-input').addEventListener('keydown', (e) => this._onKeywordInput(e, false));
     $('cat-bulk-kw-input').addEventListener('keydown', (e) => this._onKeywordInput(e, true));
+    // 0.14.0 元数据（标题/说明/作者/版权/地点）
+    ['title', 'caption', 'creator', 'copyright', 'location'].forEach(k => {
+      const el = $(`cat-meta-${k}`);
+      if (el) el.addEventListener('change', () => this._onMetaChange());
+    });
+    $('cat-bulk-meta-apply')?.addEventListener('click', () => this._bulkMetaApply());
 
     // 键盘：目录页内打星/旗标/色标/打开
     document.addEventListener('keydown', (e) => this._onKey(e));
@@ -420,10 +426,43 @@ const Catalog = {
       el.innerHTML = `<div class="cat-side-empty">${t('catNoKeywords')}</div>`;
       return;
     }
-    el.innerHTML = this.keywords.slice(0, 100).map(k => `
-      <span class="cat-kw-chip ${this.keywordFilter.toLowerCase() === k.name.toLowerCase() ? 'active' : ''}"
-        data-act="keyword" data-name="${this._esc(k.name)}" title="${this._esc(k.name)}">
-        ${this._esc(k.name)} <span class="cat-kw-count">${k.count}</span></span>`).join('');
+    // 层级关键词树：DB 存全路径（父|子），前端按 | 拆分缩进；父级计数含后代
+    const root = { children: {} };
+    this.keywords.slice(0, 200).forEach(k => {
+      const parts = String(k.name || '').split('|');
+      let cur = root;
+      parts.forEach((part, idx) => {
+        if (!part) return;
+        if (!cur.children[part]) {
+          cur.children[part] = {
+            path: parts.slice(0, idx + 1).join('|'),
+            label: part, count: 0, children: {},
+          };
+        }
+        cur = cur.children[part];
+        if (idx === parts.length - 1) cur.count += Number(k.count) || 0;
+      });
+    });
+    const sumCount = (n) => n.count + Object.values(n.children)
+      .reduce((s, c) => s + sumCount(c), 0);
+    const rows = [];
+    const walk = (node, depth) => {
+      Object.values(node.children)
+        .sort((a, b) => a.label.localeCompare(b.label))
+        .forEach(n => {
+          const active = this.keywordFilter.toLowerCase() === n.path.toLowerCase();
+          const hasKids = Object.keys(n.children).length > 0;
+          rows.push(`<div class="cat-side-row cat-kw-row ${active ? 'active' : ''}"
+            data-act="keyword" data-name="${this._esc(n.path)}" title="${this._esc(n.path)}"
+            style="padding-left:${10 + depth * 14}px">
+            <i class="ph ${hasKids ? 'ph-folders' : 'ph-tag'}"></i>
+            <span class="cat-side-name">${this._esc(n.label)}</span>
+            <span class="cat-kw-count">${sumCount(n)}</span></div>`);
+          walk(n, depth + 1);
+        });
+    };
+    walk(root, 0);
+    el.innerHTML = rows.join('') || `<div class="cat-side-empty">${t('catNoKeywords')}</div>`;
   },
 
   _onSideClick(e, kind) {
@@ -641,6 +680,10 @@ const Catalog = {
       this._renderStars(this._$('cat-bulk-stars'), 0, (n) => this._applyMeta({ rating: n, flag: 0 }));
       this._renderLabels(this._$('cat-bulk-labels'), '', (v) => this._applyMeta({ label: v }));
       this._renderFlags(this._$('cat-bulk-flags'), 0, (v) => this._applyMeta({ flag: v }));
+      ['title', 'caption', 'creator', 'copyright', 'location'].forEach(k => {
+        const el = this._$(`cat-meta-${k}`);
+        if (el && document.activeElement !== el) el.value = '';
+      });
       return;
     }
     bulk.classList.add('hidden');
@@ -648,6 +691,10 @@ const Catalog = {
     const it = sel[0];
     this._$('cat-insp-name').textContent = it.name;
     this._$('cat-insp-path').textContent = it.path;
+    ['title', 'caption', 'creator', 'copyright', 'location'].forEach(k => {
+      const el = this._$(`cat-meta-${k}`);
+      if (el && document.activeElement !== el) el.value = it[k] || '';
+    });
     const img = this._$('cat-insp-thumb');
     if (it.thumb) img.src = this._thumbUrl(it);
     else {
@@ -1067,9 +1114,10 @@ const Catalog = {
     const el = this._$('cat-insp-keywords');
     if (!el) return;
     const kws = it.keywords || [];
-    el.innerHTML = kws.length ? kws.map(k =>
-      `<span class="cat-kw-chip">${this._esc(k)} <button class="cat-kw-x" data-kw="${this._esc(k)}" title="${t('catRemove')}">×</button></span>`).join('')
-      : `<span class="cat-side-empty">${t('catNoKeywords')}</span>`;
+    el.innerHTML = kws.length ? kws.map(k => {
+      const leaf = String(k).includes('|') ? String(k).split('|').pop() : k;
+      return `<span class="cat-kw-chip" title="${this._esc(k)}">${this._esc(leaf)} <button class="cat-kw-x" data-kw="${this._esc(k)}" title="${t('catRemove')}">×</button></span>`;
+    }).join('') : `<span class="cat-side-empty">${t('catNoKeywords')}</span>`;
     el.querySelectorAll('.cat-kw-x').forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -1146,13 +1194,16 @@ const Catalog = {
 
   async _applyMeta(patch) {
     const ids = [...this.selected];
-    if (!ids.length) return;
+    if (!ids.length) return false;
     const before = this._selectedItems().map(it => ({
       id: it.id,
       rating: it.rating || 0,
       label: it.label || '',
       flag: it.flag || 0,
       keywords: Array.isArray(it.keywords) ? it.keywords.slice() : [],
+      title: it.title || '', caption: it.caption || '',
+      creator: it.creator || '', copyright: it.copyright || '',
+      location: it.location || '',
     }));
     try {
       const r = await window.api.sendCommand('catalog_set_meta',
@@ -1182,6 +1233,8 @@ const Catalog = {
               await window.api.sendCommand('catalog_set_meta', {
                 photo_id: b.id, rating: b.rating, label: b.label,
                 flag: b.flag, keywords: b.keywords,
+                title: b.title, caption: b.caption, creator: b.creator,
+                copyright: b.copyright, location: b.location,
               });
             } catch (_) { /* best effort */ }
           }
@@ -1192,9 +1245,55 @@ const Catalog = {
           this._syncWorkbenchRatings(this._selectedItems());
         });
       }
+      return true;
     } catch (e) {
       App.toast(t('catSaveFailed') + ': ' + e.message, 'error');
+      return false;
     }
+  },
+
+  // ── 0.14.0 IPTC 元数据（标题/说明/作者/版权/地点）──────────────────────
+
+  _onMetaChange() {
+    const it = this._singleItem();
+    if (!it) return;
+    const patch = {};
+    ['title', 'caption', 'creator', 'copyright', 'location'].forEach(k => {
+      const el = this._$(`cat-meta-${k}`);
+      if (!el) return;
+      const v = String(el.value || '').trim();
+      if (v !== String(it[k] || '')) patch[k] = v;
+    });
+    if (!Object.keys(patch).length) return;
+    this._applyMeta(patch).then(ok => {
+      if (ok) App.toast(t('catMetaSaved'), 'success');
+    });
+  },
+
+  _bulkMetaApply() {
+    const ids = [...this.selected];
+    if (!ids.length) return;
+    const patch = {};
+    ['title', 'caption', 'creator', 'copyright', 'location'].forEach(k => {
+      const el = this._$(`cat-bulk-meta-${k}`);
+      if (!el) return;
+      const v = String(el.value || '').trim();
+      if (v) patch[k] = v;
+    });
+    if (!Object.keys(patch).length) { App.toast(t('catBulkMetaHint'), 'info'); return; }
+    this._applyMeta(patch).then(ok => {
+      if (!ok) return;
+      ['title', 'caption', 'creator', 'copyright', 'location'].forEach(k => {
+        const el = this._$(`cat-bulk-meta-${k}`);
+        if (el) el.value = '';
+      });
+      App.toast(t('catMetaApplied', { n: ids.length }), 'success');
+    });
+  },
+
+  _normKw(s) {
+    return String(s || '').trim().replace(/\//g, '|').split('|')
+      .map(x => x.trim()).filter(Boolean).slice(0, 6).join('|');
   },
 
   async _syncFromXmp() {
@@ -1233,7 +1332,7 @@ const Catalog = {
 
   _onKeywordInput(e, bulk) {
     if (e.key !== 'Enter') return;
-    const val = (e.target.value || '').trim();
+    const val = this._normKw(e.target.value);
     if (!val) return;
     e.preventDefault();
     e.target.value = '';

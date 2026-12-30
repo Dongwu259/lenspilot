@@ -488,6 +488,7 @@ const ALLOWED_COMMANDS = new Set([
   'memory_clear',  // 记忆层清除：全部/按目录（edit_memory.py，P2-6）
   'edit_journal_list',  // 编辑操作日志查询（edit_journal.py，P3-10 历史面板；P2 批漏配 UI 白名单）
   'import_lr_develop',  // LR XMP 参数导入（lr_xmp_import.py；一致性测试抓到的漏配）
+  'export_lr_xmp',  // 0.14.0 编辑参数写回照片 sidecar crs:（lr_xmp_import.py）
   'scan_retouched',  // 修图后重扫（photo_editor.py；一致性测试抓到的漏配）
   'agent_download_local_model',  // Agent 本地模型下载（agent_module；一致性测试抓到的漏配）
   'auto_tone_editor', 'auto_tone_status', 'auto_tone_download',  // AI 自动修图（0.9.0 漏配白名单, UI 按钮打不通, 本批修复）
@@ -507,6 +508,7 @@ const ALLOWED_COMMANDS = new Set([
   'batch_apply_preset', 'batch_auto_tone',
   'list_editor_presets', 'save_editor_preset', 'delete_editor_preset',
   'import_xmp_presets', 'export_xmp_preset',
+  'list_export_presets', 'save_export_preset', 'delete_export_preset',  // 0.14.0 导出预设
 
   // ── DAM Catalog (0.10.0) ──
   'catalog_add_root', 'catalog_rescan_root', 'catalog_cancel_import',

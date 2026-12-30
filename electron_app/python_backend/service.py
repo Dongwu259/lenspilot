@@ -671,6 +671,12 @@ if __name__ == "__main__":
         send_log(f"Warning: photo_editor not loaded: {e}\n{traceback.format_exc()}", "error")
 
     try:
+        from export_presets import register_handlers as register_export_preset_handlers
+        register_export_preset_handlers()
+    except Exception as e:
+        send_log(f"Warning: export_presets not loaded: {e}\n{traceback.format_exc()}", "error")
+
+    try:
         from feedback_uploader import register_handlers as register_feedback_handlers
         register_feedback_handlers()
     except Exception as e:

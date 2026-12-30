@@ -1,8 +1,11 @@
 """local_spots.py — 污点修复 / 仿制 / 红眼（P4-2，LightCraft Remove/Heal 路线的轻量版）
 
 spots 协议（photo_editor.DEFAULT_EDITS["spots"]，None = 关）：
-  [{"id": 1, "mode": "heal"|"clone", "x": 0.32, "y": 0.5, "r": 0.03,
+  [{"id": 1, "mode": "heal"|"clone"|"remove", "x": 0.32, "y": 0.5, "r": 0.03,
     "sx": 0.40, "sy": 0.5}]    # 坐标 0-1 相对图幅；r 相对短边；clone 带 sx/sy 源点
+
+remove 模式（0.14.0 内容感知移除）：ROI 内 cv2.xphoto.inpaint(FSR_FAST) 纹理合成，
+  ROI 长边 >1536px 先缩小再放大；xphoto 缺失/失败回退 TELEA → 环形中值。
 
 redeye 协议（DEFAULT_EDITS["redeye"]，None = 关）：
   [{"id": 1, "x": 0.5, "y": 0.4, "r": 0.05}]
@@ -46,6 +49,75 @@ def _ring_median_fill(arr, cx_px, cy_px, r_px):
     return np.median(arr[ring], axis=0).astype(np.float32)
 
 
+_INPAINT_ROI_MAX = 1536
+
+
+def _apply_remove_spots(arr, h, w, scale, removes):
+    """0.14.0 内容感知移除：ROI 内 FSR_FAST（降采样/回退 TELEA/环形中值）。"""
+    for s in removes:
+        try:
+            cx, cy = float(s["x"]) * w, float(s["y"]) * h
+            r = max(2.0, float(s.get("r", 0.03)) * scale)
+        except (KeyError, TypeError, ValueError):
+            continue
+        m, bbox = _soft_disk(h, w, cx, cy, r * 1.15, hardness=0.92)
+        if m is None:
+            continue
+        x0, y0, x1, y1 = bbox
+        pad = int(max(24, 2.5 * r))
+        rx0, ry0 = max(0, x0 - pad), max(0, y0 - pad)
+        rx1, ry1 = min(w, x1 + pad), min(h, y1 + pad)
+        roi = arr[ry0:ry1, rx0:rx1]
+        rh, rw = roi.shape[:2]
+        mask_roi = np.zeros((rh, rw), np.uint8)
+        yy, xx = np.mgrid[0:rh, 0:rw]
+        d = np.sqrt((xx + rx0 - cx) ** 2 + (yy + ry0 - cy) ** 2)
+        mask_roi[d <= r * 1.08] = 255
+        if not mask_roi.any():
+            continue
+        # xphoto 的 mask 约定与 cv2.inpaint 相反：非零=有效区域，零=待修复
+        valid_roi = np.where(mask_roi == 0, 255, 0).astype(np.uint8)
+        filled_patch = None
+        try:
+            import cv2
+            work_roi, work_mask, work_valid = roi, mask_roi, valid_roi
+            down = 1.0
+            long_side = max(rh, rw)
+            if long_side > _INPAINT_ROI_MAX:
+                down = _INPAINT_ROI_MAX / float(long_side)
+                nw = max(1, int(round(rw * down)))
+                nh = max(1, int(round(rh * down)))
+                work_roi = cv2.resize(roi, (nw, nh), interpolation=cv2.INTER_AREA)
+                work_mask = cv2.resize(mask_roi, (nw, nh), interpolation=cv2.INTER_NEAREST)
+                work_valid = np.where(work_mask == 0, 255, 0).astype(np.uint8)
+                if not work_mask.any():
+                    work_mask[nh // 2:nh // 2 + 1, nw // 2:nw // 2 + 1] = 255
+                    work_valid = np.where(work_mask == 0, 255, 0).astype(np.uint8)
+            try:
+                dst = np.empty_like(work_roi)
+                cv2.xphoto.inpaint(work_roi, work_valid, dst,
+                                   cv2.xphoto.INPAINT_FSR_FAST)
+                work_filled = dst
+            except Exception:
+                work_filled = cv2.inpaint(work_roi, work_mask, 5,
+                                          cv2.INPAINT_TELEA)
+            if down != 1.0 or work_filled.shape[:2] != (rh, rw):
+                work_filled = cv2.resize(work_filled, (rw, rh),
+                                         interpolation=cv2.INTER_LINEAR)
+            filled_patch = work_filled
+        except ImportError:
+            filled_patch = None
+        if filled_patch is None:
+            fill = _ring_median_fill(arr.astype(np.float32), cx, cy, r)
+            filled_patch = np.full((rh, rw, 3), fill.astype(np.uint8))
+        mx0, my0 = x0 - rx0, y0 - ry0
+        mh, mw = y1 - y0, x1 - x0
+        region = roi[my0:my0 + mh, mx0:mx0 + mw].astype(np.float32)
+        patch = filled_patch[my0:my0 + mh, mx0:mx0 + mw].astype(np.float32)
+        arr[y0:y1, x0:x1] = (region * (1 - m[..., None]) + patch * m[..., None]
+                             ).astype(np.uint8)
+
+
 def apply_spots(img, spots=None, redeye=None):
     spots = [s for s in (spots or []) if isinstance(s, dict)]
     redeye = [e for e in (redeye or []) if isinstance(e, dict)]
@@ -59,8 +131,13 @@ def apply_spots(img, spots=None, redeye=None):
     h, w = arr.shape[:2]
     scale = float(min(w, h))
 
-    heal = [s for s in spots if s.get("mode", "heal") != "clone"]
+    removes = [s for s in spots if s.get("mode") == "remove"]
+    heal = [s for s in spots if s.get("mode", "heal") not in ("clone", "remove")]
     clones = [s for s in spots if s.get("mode") == "clone"]
+
+    # ── remove：内容感知填充（0.14.0）──
+    if removes:
+        _apply_remove_spots(arr, h, w, scale, removes)
 
     # ── heal：合成 mask → 一次 inpaint（或回退）→ 软边混合 ──
     if heal:

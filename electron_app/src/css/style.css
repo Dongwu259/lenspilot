@@ -2754,3 +2754,17 @@ select.pex-input { flex:1; }
 .pano-cand-btn:hover:not(:disabled) { color: var(--brand); border-color: var(--border); background: var(--card); }
 .pano-cand-btn:disabled { opacity: .3; cursor: default; }
 .pano-cand-btn[data-pact="remove"]:hover { color: var(--red); }
+
+/* ── 0.14.0 编辑深度 / 元数据 / 导出 ── */
+.pe-lr-import-row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+.cat-insp-hint { font-size:10.5px; color:var(--text3); line-height:1.4; margin-top:3px; }
+.cat-meta-input { width:100%; box-sizing:border-box; margin-top:4px; padding:5px 7px; background:var(--bg3);
+  border:1px solid var(--border); border-radius:6px; color:var(--text); font-size:12px; }
+.cat-meta-input:focus { border-color:var(--brand); outline:none; }
+.cat-meta-textarea { resize:vertical; min-height:44px; font-family:inherit; line-height:1.4; }
+.cat-kw-row { display:flex; align-items:center; gap:5px; padding:4px 6px; border-radius:6px; cursor:pointer; font-size:12px; }
+.cat-kw-row:hover { background:var(--bg3); }
+.cat-kw-row.active { background:rgba(59,130,246,.16); color:var(--text); }
+.cat-kw-row .cat-kw-count { margin-left:auto; font-size:10.5px; color:var(--text3); }
+.pex-section-row { border-top:1px solid var(--border); margin-top:8px; padding-top:8px; }
+.pex-row small.pex-hint { display:block; width:100%; color:var(--text3); font-size:10px; line-height:1.4; margin-top:2px; }

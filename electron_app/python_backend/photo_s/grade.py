@@ -19,6 +19,7 @@ from PIL import Image, ImageFilter
 
 __all__ = [
     "_parse_levels", "apply_levels",
+    "apply_whites_blacks", "apply_sharpen",
     "_parse_curves", "apply_curves",
     "apply_vibrance",
     "_parse_color_grading", "apply_color_grading",
@@ -76,6 +77,37 @@ def apply_levels(img: Image.Image, black: float = 0.0, white: float = 255.0,
         out = img.point(table * 3)
     out.info = img.info.copy()
     return out
+
+
+def apply_whites_blacks(img: Image.Image, whites: float = 0.0,
+                        blacks: float = 0.0) -> Image.Image:
+    """Whites / Blacks tone endpoints (Lightroom-direction approximation).
+
+    ``whites > 0`` lifts the white end; ``whites < 0`` pulls highlights down.
+    ``blacks > 0`` lifts the darkest tones (faded blacks); ``blacks < 0``
+    crushes them. Masks are luminance smoothsteps, so midtones are mostly
+    untouched and the adjustment never hard-clips (positive lifts approach
+    1.0 asymptotically, negative pulls approach 0.0).
+    """
+    try:
+        w = max(-1.0, min(1.0, float(whites or 0.0)))
+        b = max(-1.0, min(1.0, float(blacks or 0.0)))
+    except (TypeError, ValueError):
+        return img
+    if abs(w) < 1e-4 and abs(b) < 1e-4:
+        return img
+    arr, alpha = _normalize_grade_input(img)
+    lum = 0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]
+    out = arr
+    if abs(w) > 1e-4:
+        wm = _smoothstep(0.55, 1.0, lum)[..., None]
+        scale = w * 0.35 * wm
+        out = out + scale * ((1.0 - out) if w > 0 else out)
+    if abs(b) > 1e-4:
+        bm = (1.0 - _smoothstep(0.0, 0.45, lum))[..., None]
+        scale = b * 0.35 * bm
+        out = out + scale * ((1.0 - out) if b > 0 else out)
+    return _finish_grade(img, np.clip(out, 0.0, 1.0), alpha)
 
 
 # ── Point curves (PCHIP monotone cubic) ─────────────────────────────────────
@@ -606,6 +638,63 @@ def apply_texture(img: Image.Image, amount: float = 0.0,
     """Fine-detail enhancement with a small radius (texture)."""
     return _usm_local_contrast(img, max(-1.0, min(1.0, float(amount or 0.0))),
                                radius)
+
+
+def apply_sharpen(img: Image.Image, amount: float = 0.0,
+                  radius: float = 1.0, detail: float = 25.0,
+                  masking: float = 0.0) -> Image.Image:
+    """Lightroom-style luminance USM sharpening (amount/radius/detail/masking).
+
+    Works on the luminance channel only (delta added to RGB) so chroma and
+    hue ratios stay untouched. ``amount`` 0..150; ``radius`` 0.1..3.0 px;
+    ``detail`` 0..100 adds a fine-radius component (more micro detail);
+    ``masking`` 0..100 suppresses sharpening on flat areas via a luminance
+    gradient gate (noise is not amplified). Alpha/info are preserved.
+    """
+    try:
+        amount = max(0.0, min(150.0, float(amount or 0.0)))
+        radius = max(0.1, min(3.0, float(1.0 if radius is None else radius)))
+        detail = max(0.0, min(100.0, float(25.0 if detail is None else detail)))
+        masking = max(0.0, min(100.0, float(masking or 0.0)))
+    except (TypeError, ValueError):
+        return img
+    if amount < 1e-4:
+        return img
+    if img.mode not in ("RGB", "RGBA", "L"):
+        img = img.convert("RGBA")
+    alpha = img.getchannel("A") if img.mode == "RGBA" else None
+    rgb = np.asarray(img.convert("RGB"), dtype=np.float32)
+    lum = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+    lum_img = Image.fromarray(np.clip(lum, 0, 255).astype(np.uint8), "L")
+    blur = np.asarray(
+        lum_img.filter(ImageFilter.GaussianBlur(radius=radius)),
+        dtype=np.float32)
+    base = lum - blur
+    if detail > 0.01:
+        fine_r = max(0.3, radius * 0.5)
+        blur_fine = np.asarray(
+            lum_img.filter(ImageFilter.GaussianBlur(radius=fine_r)),
+            dtype=np.float32)
+        base = base + (detail / 100.0) * 0.5 * (lum - blur_fine)
+    if masking > 0.01:
+        gx = np.zeros_like(lum)
+        gy = np.zeros_like(lum)
+        gx[:, 1:-1] = (lum[:, 2:] - lum[:, :-2]) * 0.5
+        gy[1:-1, :] = (lum[2:, :] - lum[:-2, :]) * 0.5
+        grad = np.sqrt(gx * gx + gy * gy)
+        hi = float(np.percentile(grad, 90)) if grad.size else 0.0
+        t = (masking / 100.0) * max(hi, 1.0) * 0.6
+        span = max(0.5, 0.25 * t + 0.5)
+        tmask = _smoothstep(t, t + span, grad).astype(np.float32)
+    else:
+        tmask = 1.0
+    delta = (amount / 100.0) * tmask * base
+    out = np.clip(rgb + delta[..., None], 0.0, 255.0)
+    result = Image.fromarray(out.astype(np.uint8), "RGB")
+    if alpha is not None:
+        result.putalpha(alpha)
+    result.info = img.info.copy()
+    return result
 
 
 def apply_export_sharpen(img: Image.Image, amount: float = 1.0) -> Image.Image:

@@ -77,7 +77,15 @@ DEFAULT_EDITS = {
     "warmth": 0.0,       # -1.0 (cool) .. +1.0 (warm)
     "shadows": 0.0,      # -1.0 .. +1.0
     "highlights": 0.0,   # -1.0 .. +1.0
-    "sharpness": 0.0,    # 0.0 .. 2.0
+    "whites": 0.0,       # -1.0 .. +1.0（白场：正=提亮高光端，负=压暗）
+    "blacks": 0.0,       # -1.0 .. +1.0（黑场：正=抬黑，负=压实）
+    "sharpness": 0.0,    # 0.0 .. 2.0（旧快速锐度；保留兼容旧 sidecar/预设）
+    # 0.14.0 完整锐化（LR 向，photo_s.grade.apply_sharpen）；None = 未启用
+    # {"amount": 0..150, "radius": 0.1..3.0, "detail": 0..100, "masking": 0..100}
+    "sharpen": None,
+    # 0.14.0 拆分降噪（photo_s.denoise.apply_noise_reduction）；None = 未启用
+    # {"luminance": 0..100, "color": 0..100, "detail": 0..100, "contrast": 0..100}
+    "noise_reduction": None,
     "rotation": 0,       # 0 / 90 / 180 / 270
     "flip_h": False,
     "flip_v": False,
@@ -301,13 +309,35 @@ def _apply_pixel(pil_img, edits, cancel_check=None):
             arr = np.clip(arr - highlights * 0.5 * highlight_mask[:, :, None], 0, 1)
         img = Image.fromarray((arr * 255).astype(np.uint8))
 
-    # ── Sharpness ──
-    sharp = edits.get("sharpness", 0.0)
-    if sharp > 0.001:
-        # Use unsharp mask for realistic sharpening
-        radius = max(0.5, sharp * 2.0)
-        amount = int(sharp * 150)
-        img = img.filter(ImageFilter.UnsharpMask(radius=radius, percent=amount, threshold=2))
+    # ── Whites / Blacks（0.14.0）──
+    try:
+        whites = float(edits.get("whites", 0.0) or 0.0)
+        blacks = float(edits.get("blacks", 0.0) or 0.0)
+        if abs(whites) > 0.001 or abs(blacks) > 0.001:
+            from photo_s.grade import apply_whites_blacks
+            img = apply_whites_blacks(img, whites, blacks)
+    except Exception:
+        pass
+
+    # ── Sharpening ──
+    try:
+        sh = edits.get("sharpen")
+        if isinstance(sh, dict) and float(sh.get("amount") or 0.0) > 0.001:
+            from photo_s.grade import apply_sharpen
+            img = apply_sharpen(
+                img, amount=float(sh.get("amount") or 0.0),
+                radius=float(sh.get("radius") if sh.get("radius") is not None else 1.0),
+                detail=float(sh.get("detail") if sh.get("detail") is not None else 25.0),
+                masking=float(sh.get("masking") or 0.0))
+        else:
+            sharp = float(edits.get("sharpness", 0.0) or 0.0)
+            if sharp > 0.001:
+                # Legacy quick sharpness (unchanged for old sidecars/presets)
+                radius = max(0.5, sharp * 2.0)
+                amount = int(sharp * 150)
+                img = img.filter(ImageFilter.UnsharpMask(radius=radius, percent=amount, threshold=2))
+    except Exception:
+        pass
     _check_cancel(cancel_check)
 
     # ── PhotoS 增强（懒加载委托；引擎缺失/异常静默返回原图，绝不崩预览/导出） ──
@@ -446,19 +476,39 @@ def _apply_pixel(pil_img, edits, cancel_check=None):
     _check_cancel(cancel_check)
 
     try:
-        denoise = edits.get("denoise", 0) or 0
-        if denoise > 0:
-            # 强降噪(≥15)优先 SCUNet(onnxruntime)，失败/离线回退 NLM
-            if denoise >= 15:
-                try:
-                    from scunet_denoise import apply_scunet
-                    img = apply_scunet(img, strength=float(denoise))
-                except Exception:
+        nr = edits.get("noise_reduction")
+        nr_active = (isinstance(nr, dict) and (
+            float(nr.get("luminance") or 0.0) > 0.001
+            or float(nr.get("color") or 0.0) > 0.001))
+        if nr_active:
+            from photo_s.denoise import apply_noise_reduction
+            try:
+                img = apply_noise_reduction(
+                    img,
+                    luminance=float(nr.get("luminance") or 0.0),
+                    color=float(nr.get("color") or 0.0),
+                    detail=float(nr.get("detail") if nr.get("detail") is not None else 50.0),
+                    contrast=float(nr.get("contrast") or 0.0))
+            except Exception:
+                # fallback to legacy NLM strength mapping
+                from photo_s.denoise import apply_denoise
+                strength = max(float(nr.get("luminance") or 0.0),
+                               float(nr.get("color") or 0.0)) / 5.0
+                img = apply_denoise(img, strength=strength)
+        else:
+            denoise = edits.get("denoise", 0) or 0
+            if denoise > 0:
+                # 强降噪(≥15)优先 SCUNet(onnxruntime)，失败/离线回退 NLM
+                if denoise >= 15:
+                    try:
+                        from scunet_denoise import apply_scunet
+                        img = apply_scunet(img, strength=float(denoise))
+                    except Exception:
+                        from photo_s.denoise import apply_denoise
+                        img = apply_denoise(img, strength=float(denoise))
+                else:
                     from photo_s.denoise import apply_denoise
                     img = apply_denoise(img, strength=float(denoise))
-            else:
-                from photo_s.denoise import apply_denoise
-                img = apply_denoise(img, strength=float(denoise))
     except Exception:
         pass
 

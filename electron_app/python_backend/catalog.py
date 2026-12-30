@@ -75,6 +75,9 @@ def _xmp_seed(path, cache):
         out["label"] = meta["label"]
     if meta.get("keywords"):
         out["keywords"] = meta["keywords"]
+    for k in ("title", "caption", "creator", "copyright", "location"):
+        if meta.get(k):
+            out[k] = meta[k]
     return out
 
 
@@ -416,7 +419,10 @@ def _norm_label(label):
 def _write_xmp(item):
     return xmp_meta.write_meta(
         item["path"], rating=item.get("rating"), label=item.get("label") or "",
-        keywords=item.get("keywords") or [], flag=item.get("flag") or 0)
+        keywords=item.get("keywords") or [], flag=item.get("flag") or 0,
+        title=item.get("title") or "", caption=item.get("caption") or "",
+        creator=item.get("creator") or "", copyright=item.get("copyright") or "",
+        location=item.get("location") or "")
 
 
 def _sync_siblings(item):
@@ -431,7 +437,10 @@ def _sync_siblings(item):
             continue
         db.photo_update_meta(
             s["id"], rating=item.get("rating"), label=item.get("label") or "",
-            flag=item.get("flag") or 0, keywords=item.get("keywords") or [])
+            flag=item.get("flag") or 0, keywords=item.get("keywords") or [],
+            title=item.get("title") or "", caption=item.get("caption") or "",
+            creator=item.get("creator") or "", copyright=item.get("copyright") or "",
+            location=item.get("location") or "")
         n += 1
     return n
 
@@ -884,7 +893,7 @@ def handle_catalog_stats(params):
 # ── 元数据 ─────────────────────────────────────────────────────────────────
 
 @command("catalog_set_meta", "catalog",
-         "[目录] 批量设置个人星级/色标/旗标/关键词，并合并写回 XMP（保留 crs:）。"
+         "[目录] 批量设置个人星级/色标/旗标/关键词/IPTC 元数据，并合并写回 XMP（保留 crs:）。"
          "也可用 paths 按路径定位（修图页星级同步回目录用）。",
          params_schema={"type": "object", "properties": {
              "photo_ids": {"type": "array", "items": {"type": "integer"}},
@@ -894,7 +903,10 @@ def handle_catalog_stats(params):
              "flag": {"type": "integer"},
              "keywords": {"type": "array", "items": {"type": "string"}},
              "keywords_add": {"type": "array", "items": {"type": "string"}},
-             "keywords_remove": {"type": "array", "items": {"type": "string"}}},
+             "keywords_remove": {"type": "array", "items": {"type": "string"}},
+             "title": {"type": "string"}, "caption": {"type": "string"},
+             "creator": {"type": "string"}, "copyright": {"type": "string"},
+             "location": {"type": "string"}},
              "required": []})
 def handle_catalog_set_meta(params):
     ids = _id_list(params)
@@ -925,6 +937,10 @@ def handle_catalog_set_meta(params):
         raise ValueError("keywords 应为数组")
     add = params.get("keywords_add") or []
     rem = params.get("keywords_remove") or []
+    meta_fields = {}
+    for k in ("title", "caption", "creator", "copyright", "location"):
+        if k in params and params.get(k) is not None:
+            meta_fields[k] = str(params.get(k))
 
     updated, written, siblings = 0, 0, 0
     errors = []
@@ -933,7 +949,7 @@ def handle_catalog_set_meta(params):
         try:
             item = db.photo_update_meta(
                 pid, rating=rating, label=label, flag=flag, keywords=keywords,
-                keywords_add=add, keywords_remove=rem)
+                keywords_add=add, keywords_remove=rem, **meta_fields)
             if not item:
                 errors.append({"id": pid, "error": "not found"})
                 continue
@@ -982,7 +998,11 @@ def handle_catalog_sync_xmp(params):
         db.photo_update_meta(
             pid, rating=rating if rating is not None else item.get("rating"),
             label=meta.get("label") or "", flag=flag,
-            keywords=meta.get("keywords") or [])
+            keywords=meta.get("keywords") or [],
+            title=meta.get("title") or "", caption=meta.get("caption") or "",
+            creator=meta.get("creator") or "",
+            copyright=meta.get("copyright") or "",
+            location=meta.get("location") or "")
         updated += 1
     return {"ok": True, "updated": updated, "skipped": skipped, "errors": errors}
 

@@ -13,6 +13,8 @@ const BatchExport = {
   _exporting: false,
   _task: '',
   _defaultsApplied: false,
+  _presets: [],
+  _presetId: '',
 
   _IMG_FILTER: [{
     name: 'Photos',
@@ -67,6 +69,24 @@ const BatchExport = {
     $('pex-wm-img-scale').addEventListener('input', () => {
       $('pex-wm-img-scale-val').textContent = $('pex-wm-img-scale').value + '%';
     });
+    // 0.14.0 导出预设 / 重命名 / 输出锐化
+    $('pex-preset')?.addEventListener('change', () => this._applyPresetSelection());
+    $('pex-preset-save')?.addEventListener('click', () => this._savePreset());
+    $('pex-preset-del')?.addEventListener('click', () => this._deletePreset());
+    $('pex-out-sharpen-amount')?.addEventListener('input', () => {
+      $('pex-out-sharpen-amount-val').textContent = $('pex-out-sharpen-amount').value + '%';
+    });
+    // 用户改动任意设置 → 回到「自定义」预设
+    $('pep-export-modal')?.addEventListener('input', (e) => {
+      if (e.target && e.target.id === 'pex-out-sharpen-amount') {
+        $('pex-out-sharpen-amount-val').textContent = e.target.value + '%';
+      }
+      this._markCustom();
+    });
+    $('pep-export-modal')?.addEventListener('change', (e) => {
+      if (e.target && e.target.id === 'pex-preset') return;
+      this._markCustom();
+    });
     $('pex-dest-browse').addEventListener('click', async () => {
       try {
         const f = await window.api.selectFolder();
@@ -112,13 +132,169 @@ const BatchExport = {
       $('pex-wm').value = p.wmImage ? 'image' : 'text';
     }
     if (p.bexDest && !$('pex-dest').value) $('pex-dest').value = p.bexDest;
+    if (p.bexRename && $('pex-rename-template') && !$('pex-rename-template').value) {
+      $('pex-rename-template').value = p.bexRename;
+    }
+    if (p.bexOutSharpen && $('pex-out-sharpen') && !$('pex-out-sharpen').value) {
+      $('pex-out-sharpen').value = p.bexOutSharpen;
+    }
+    if (p.bexOutSharpenAmt != null && $('pex-out-sharpen-amount')) {
+      const pct = Math.max(0, Math.min(200, Math.round(Number(p.bexOutSharpenAmt) * 100)));
+      $('pex-out-sharpen-amount').value = String(pct);
+      $('pex-out-sharpen-amount-val').textContent = pct + '%';
+    }
   },
 
   _syncFormatUI() {
     const $ = id => document.getElementById(id);
-    const lossy = ['JPEG', 'WEBP'].includes($('pex-format').value);
+    const lossy = ['JPEG', 'WEBP', 'HEIC', 'AVIF'].includes($('pex-format').value);
     $('pex-quality-row').style.display = lossy ? '' : 'none';
     $('pex-size-custom').classList.toggle('hidden', $('pex-size').value !== 'custom');
+  },
+
+  async _refreshPresets() {
+    const sel = document.getElementById('pex-preset');
+    if (!sel) return;
+    try {
+      const r = await window.api.sendCommand('list_export_presets', {});
+      this._presets = (r && r.presets) || [];
+    } catch (_) { this._presets = []; }
+    const cur = this._presetId || '';
+    sel.innerHTML = `<option value="">${t('pexPresetCustom')}</option>` +
+      this._presets.map(p => `<option value="${this._esc(p.id)}">${this._esc(p.name)}</option>`).join('');
+    if (cur && this._presets.some(p => p.id === cur)) sel.value = cur;
+    else { this._presetId = ''; sel.value = ''; }
+    const del = document.getElementById('pex-preset-del');
+    const p = this._presets.find(x => x.id === this._presetId);
+    if (del) del.classList.toggle('hidden', !(p && !p.builtin));
+  },
+
+  _markCustom() {
+    if (!this._presetId) return;
+    this._presetId = '';
+    const sel = document.getElementById('pex-preset');
+    if (sel) sel.value = '';
+    const del = document.getElementById('pex-preset-del');
+    if (del) del.classList.add('hidden');
+  },
+
+  _settingsFromUI() {
+    const $ = id => document.getElementById(id);
+    let maxEdge = 0;
+    const sizeVal = $('pex-size').value;
+    if (sizeVal === 'custom') maxEdge = Math.max(100, Math.min(10000, parseInt($('pex-size-custom').value, 10) || 0));
+    else maxEdge = parseInt(sizeVal, 10) || 0;
+    let watermark = null;
+    const wmMode = $('pex-wm').value;
+    if (wmMode === 'text') {
+      const text = $('pex-wm-text').value.trim();
+      if (text) watermark = { type: 'text', text, position: $('pex-wm-pos').value, opacity: parseInt($('pex-wm-opacity').value, 10) || 60 };
+    } else if (wmMode === 'image') {
+      const logo = $('pex-wm-image-path').value.trim();
+      if (logo) watermark = {
+        type: 'image', path: logo, position: $('pex-wm-img-pos').value,
+        opacity: parseInt($('pex-wm-img-opacity').value, 10) || 60,
+        scale: parseInt($('pex-wm-img-scale').value, 10) || 15,
+      };
+    }
+    const sharpMode = $('pex-out-sharpen').value || '';
+    const sharpAmt = (parseInt($('pex-out-sharpen-amount').value, 10) || 0) / 100;
+    return {
+      format: $('pex-format').value,
+      quality: parseInt($('pex-quality').value, 10) || 90,
+      max_long_edge: maxEdge,
+      color_space: $('pex-color').value,
+      watermark,
+      rename_template: ($('pex-rename-template').value || '').trim(),
+      start_seq: Math.max(1, Math.min(999999, parseInt($('pex-rename-seq').value, 10) || 1)),
+      output_sharpen: (sharpMode && sharpAmt > 1e-3) ? { amount: sharpAmt, media: sharpMode } : null,
+    };
+  },
+
+  _applySettingsToUI(s) {
+    if (!s || typeof s !== 'object') return;
+    const $ = id => document.getElementById(id);
+    if (s.format && [...$('pex-format').options].some(o => o.value === s.format)) $('pex-format').value = s.format;
+    if (s.quality) { $('pex-quality').value = String(s.quality); $('pex-quality-val').textContent = String(s.quality); }
+    const edge = Number(s.max_long_edge) || 0;
+    if ([0, 1024, 2048, 2560, 3840].includes(edge)) {
+      $('pex-size').value = String(edge);
+    } else if (edge > 0) {
+      $('pex-size').value = 'custom';
+      $('pex-size-custom').value = String(edge);
+    } else { $('pex-size').value = '0'; }
+    if (s.color_space) $('pex-color').value = s.color_space;
+    const wm = s.watermark;
+    if (wm && wm.type === 'image' && wm.path) {
+      $('pex-wm').value = 'image';
+      $('pex-wm-image-path').value = wm.path;
+      if (wm.position) $('pex-wm-img-pos').value = wm.position;
+      if (wm.opacity) { $('pex-wm-img-opacity').value = String(wm.opacity); $('pex-wm-img-opacity-val').textContent = wm.opacity + '%'; }
+      if (wm.scale) { $('pex-wm-img-scale').value = String(wm.scale); $('pex-wm-img-scale-val').textContent = wm.scale + '%'; }
+    } else if (wm && wm.type === 'text' && wm.text) {
+      $('pex-wm').value = 'text';
+      $('pex-wm-text').value = wm.text;
+      if (wm.position) $('pex-wm-pos').value = wm.position;
+      if (wm.opacity) { $('pex-wm-opacity').value = String(wm.opacity); $('pex-wm-opacity-val').textContent = wm.opacity + '%'; }
+    } else {
+      $('pex-wm').value = '';
+    }
+    $('pex-rename-template').value = s.rename_template || '';
+    $('pex-rename-seq').value = String(s.start_seq || 1);
+    const osh = s.output_sharpen;
+    $('pex-out-sharpen').value = (osh && osh.media) ? osh.media : '';
+    const amtPct = osh && osh.amount != null ? Math.round(Number(osh.amount) * 100) : 75;
+    $('pex-out-sharpen-amount').value = String(Math.max(0, Math.min(200, amtPct)));
+    $('pex-out-sharpen-amount-val').textContent = Math.max(0, Math.min(200, amtPct)) + '%';
+    this._syncFormatUI();
+    this._syncWmUI();
+  },
+
+  _applyPresetSelection() {
+    const sel = document.getElementById('pex-preset');
+    const id = sel ? sel.value : '';
+    const p = this._presets.find(x => x.id === id);
+    this._presetId = p ? p.id : '';
+    const del = document.getElementById('pex-preset-del');
+    if (del) del.classList.toggle('hidden', !(p && !p.builtin));
+    if (p) this._applySettingsToUI(p.settings);
+  },
+
+  async _savePreset() {
+    const cur = this._presets.find(p => p.id === this._presetId);
+    const defName = cur && !cur.builtin ? cur.name : '';
+    const name = await Modal.showInput(t('pexPresetSaveTitle'), t('pexPresetNamePl'), defName);
+    if (!name) return;
+    const params = { name, settings: this._settingsFromUI() };
+    if (cur && !cur.builtin) params.id = cur.id;
+    try {
+      const r = await window.api.sendCommand('save_export_preset', params);
+      if (r && r.error) { App.toast(t('pexFail') + r.error, 'error'); return; }
+      this._presetId = r && r.preset ? r.preset.id : '';
+      await this._refreshPresets();
+      const sel = document.getElementById('pex-preset');
+      if (sel && this._presetId) sel.value = this._presetId;
+      App.toast(t('pexPresetSaved'), 'success');
+    } catch (e) {
+      App.toast(t('pexFail') + (e.message || ''), 'error');
+    }
+  },
+
+  async _deletePreset() {
+    const cur = this._presets.find(p => p.id === this._presetId);
+    if (!cur || cur.builtin) return;
+    const ok = await Modal.showConfirm(t('pexPreset'), t('pexPresetDeleteConfirm', { name: cur.name }));
+    if (!ok) return;
+    try {
+      const r = await window.api.sendCommand('delete_export_preset', { id: cur.id });
+      if (r && r.error) { App.toast(t('pexFail') + r.error, 'error'); return; }
+      this._presetId = '';
+      await this._refreshPresets();
+      const sel = document.getElementById('pex-preset');
+      if (sel) sel.value = '';
+    } catch (e) {
+      App.toast(t('pexFail') + (e.message || ''), 'error');
+    }
   },
 
   _syncWmUI() {
@@ -148,6 +324,15 @@ const BatchExport = {
     $('pep-export-modal').classList.remove('hidden');
     this._syncFormatUI();
     this._syncWmUI();
+    this._refreshPresets().then(() => {
+      // 恢复上次使用的预设（仅当没有手动选预设时）
+      let pref = {};
+      try { pref = (typeof App !== 'undefined' && App.loadPrefs()) || {}; } catch (_) { pref = {}; }
+      if (!this._presetId && pref.bexPresetId && this._presets.some(p => p.id === pref.bexPresetId)) {
+        const sel = $('pex-preset');
+        if (sel) { sel.value = pref.bexPresetId; this._applyPresetSelection(); }
+      }
+    }).catch(() => {});
   },
 
   close() {
@@ -193,16 +378,30 @@ const BatchExport = {
       };
     }
 
+    // 保持旧的局部变量校验，同时复用 _settingsFromUI 汇总新参数
+    const ui = this._settingsFromUI();
+    if (ui.watermark) ui.watermark = Object.assign(ui.watermark, watermark || {});
     const params = {
       paths: this.paths.slice(),
       dest_dir: dest,
-      format: $('pex-format').value,
-      quality: parseInt($('pex-quality').value, 10) || 90,
-      max_long_edge: maxEdge,
-      color_space: $('pex-color').value,
-      watermark,
+      format: ui.format,
+      quality: ui.quality,
+      max_long_edge: ui.max_long_edge,
+      color_space: ui.color_space,
+      watermark: ui.watermark,
+      rename_template: ui.rename_template,
+      start_seq: ui.start_seq,
+      output_sharpen: ui.output_sharpen,
     };
-    try { if (typeof App !== 'undefined') App.savePrefs({ bexDest: dest }); } catch (_) { /* ignore */ }
+    try {
+      if (typeof App !== 'undefined') App.savePrefs({
+        bexDest: dest,
+        bexRename: ui.rename_template,
+        bexOutSharpen: ui.output_sharpen ? ui.output_sharpen.media : '',
+        bexOutSharpenAmt: ui.output_sharpen ? ui.output_sharpen.amount : 0.75,
+        bexPresetId: this._presetId,
+      });
+    } catch (_) { /* ignore */ }
 
     this._exporting = true;
     $('pex-start').disabled = true;
@@ -233,9 +432,11 @@ const BatchExport = {
         this.close();
         return;
       }
-      const msg = t('pexDone', { ok: r.exported || 0, fail: r.failed || 0 });
-      App.toast(msg, (r.failed || 0) ? 'warning' : 'success');
-      if (this._task) Activity.finish(this._task, { detail: msg });
+      const notes = Array.isArray(r.notes) ? r.notes : [];
+      let msg = t('pexDone', { ok: r.exported || 0, fail: r.failed || 0 });
+      if (notes.length) msg += ' · ' + t('pexDoneNotes', { n: notes.length });
+      App.toast(msg, (r.failed || notes.length) ? 'warning' : 'success');
+      if (this._task) Activity.finish(this._task, { detail: notes.length ? (msg + ' · ' + notes[0]) : msg });
       this._exporting = false;
       this.close();
     } catch (e) {

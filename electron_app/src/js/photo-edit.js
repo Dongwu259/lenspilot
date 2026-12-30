@@ -160,9 +160,10 @@ const PhotoEdit = {
   _defaultEdits() {
     return {
       exposure: 0, contrast: 1, saturation: 1, warmth: 0,
-      shadows: 0, highlights: 0, sharpness: 0,
+      shadows: 0, highlights: 0, whites: 0, blacks: 0,
+      sharpness: 0, sharpen: null,
       wb_temp: 0, wb_reference: '', lut_file: '', log_curve: '',
-      denoise: 0, auto_levels: false, auto_exposure: 0,
+      denoise: 0, noise_reduction: null, auto_levels: false, auto_exposure: 0,
       grayscale: false, sepia: false, srgb: false,
       auto_straighten: false,
       // ── 调色 (LR) ──
@@ -497,7 +498,7 @@ const PhotoEdit = {
     $('pe-prev-btn').addEventListener('click', () => this._navigate(-1));
     $('pe-next-btn').addEventListener('click', () => this._navigate(1));
 
-    const sliders = ['exposure','contrast','saturation','warmth','shadows','highlights','sharpness'];
+    const sliders = ['exposure','contrast','saturation','warmth','shadows','highlights','whites','blacks'];
     sliders.forEach(name => {
       $(`pe-${name}`).addEventListener('input', () => {
         $(`pe-${name}-val`).textContent = this._sliderVal(name);
@@ -505,8 +506,17 @@ const PhotoEdit = {
       });
     });
 
+    // 0.14.0 细节：四参数锐化 + 拆分降噪
+    ['sharpen-amount','sharpen-radius','sharpen-detail','sharpen-masking',
+     'nr-luminance','nr-color','nr-detail','nr-contrast'].forEach(name => {
+      $(`pe-${name}`).addEventListener('input', () => {
+        $(`pe-${name}-val`).textContent = this._sliderVal(name);
+        this._schedulePreview();
+      });
+    });
+
     // ── PhotoS 增强控件 ──
-    ['wb-temp','denoise','auto-exposure'].forEach(name => {
+    ['wb-temp','auto-exposure'].forEach(name => {
       $(`pe-${name}`).addEventListener('input', () => {
         $(`pe-${name}-val`).textContent = this._sliderVal(name);
         // RAW：拖色温/色调滑杆 = 手动白平衡（LR 行为：动滑杆即切 manual）
@@ -694,6 +704,7 @@ const PhotoEdit = {
       this._schedulePreview();
     });
     $('pe-lr-import').addEventListener('click', () => this._importLr());
+    $('pe-lr-export')?.addEventListener('click', () => this._exportLr());
     this._maskAdjBuild();
 
     // ── 蒙版组件组合 (P4-1) ──
@@ -809,10 +820,11 @@ const PhotoEdit = {
     $('pe-crop-layer').addEventListener('pointerdown', (e) => this._onCropPointerDown(e));
     $('pe-crop-ok').addEventListener('click', () => this._applyCrop());
     $('pe-crop-cancel').addEventListener('click', () => this._exitCrop(true));
-    document.querySelectorAll('.pe-crop-ratio').forEach(btn => {
+    // 只绑定裁剪栏内的比例按钮（污点条复用 .pe-crop-ratio 样式，不能混绑）
+    document.querySelectorAll('#pe-crop-bar .pe-crop-ratio').forEach(btn => {
       btn.addEventListener('click', () => {
         this._cropRatio = btn.dataset.ratio;
-        document.querySelectorAll('.pe-crop-ratio').forEach(b => b.classList.toggle('active', b === btn));
+        document.querySelectorAll('#pe-crop-bar .pe-crop-ratio').forEach(b => b.classList.toggle('active', b === btn));
         // 切换比例后按宽适配高
         const rc = this._cropRect, rv = this._ratioValue();
         if (rc && rv) {
@@ -1906,18 +1918,37 @@ const PhotoEdit = {
     if (name === 'levels-gamma') return (v / 100).toFixed(2);
     if (name.startsWith('cal-')) return String(v);
     if (name === 'straighten') return (v / 10).toFixed(1) + '°';
+    if (name === 'sharpen-radius') return (v / 10).toFixed(1);
+    if (name.startsWith('sharpen-') || name.startsWith('nr-')) return String(v);
     if (name === 'exposure') return (v / 10).toFixed(1);
     return (v / 10).toFixed(1);
   },
 
   _readEdits() {
     const e = {};
-    ['exposure','contrast','saturation','warmth','shadows','highlights','sharpness'].forEach(k => {
+    ['exposure','contrast','saturation','warmth','shadows','highlights','whites','blacks'].forEach(k => {
       e[k] = parseFloat(this._sliderVal(k));
     });
+    // 0.14.0 完整锐化 / 拆分降噪（旧 sharpness/denoise 清零，单一事实源在新对象）
+    const iv = id => parseInt(document.getElementById(id).value, 10) || 0;
+    const shAmt = iv('pe-sharpen-amount');
+    e.sharpness = 0;
+    e.sharpen = shAmt > 0 ? {
+      amount: shAmt,
+      radius: Math.max(0.1, Math.min(3.0, (iv('pe-sharpen-radius') || 10) / 10)),
+      detail: Math.max(0, Math.min(100, iv('pe-sharpen-detail'))),
+      masking: Math.max(0, Math.min(100, iv('pe-sharpen-masking'))),
+    } : null;
     // PhotoS 增强
     e.wb_temp = parseInt(document.getElementById('pe-wb-temp').value) || 0;
-    e.denoise = parseInt(document.getElementById('pe-denoise').value) || 0;
+    const nrLum = iv('pe-nr-luminance'), nrCol = iv('pe-nr-color');
+    e.denoise = 0;
+    e.noise_reduction = (nrLum > 0 || nrCol > 0) ? {
+      luminance: Math.max(0, Math.min(100, nrLum)),
+      color: Math.max(0, Math.min(100, nrCol)),
+      detail: Math.max(0, Math.min(100, iv('pe-nr-detail'))),
+      contrast: Math.max(0, Math.min(100, iv('pe-nr-contrast'))),
+    } : null;
     e.auto_exposure = (parseInt(document.getElementById('pe-auto-exposure').value) || 0) / 100;
     e.log_curve = document.getElementById('pe-log-curve').value || '';
     e.auto_levels = document.getElementById('pe-auto-levels').checked;
@@ -2017,7 +2048,56 @@ const PhotoEdit = {
         ('color_wheels' in edits || 'color_grading' in edits)) {
       this._applyColorStateFromEdits(edits);
     }
+    // ── 0.14.0 细节滑杆预填：新对象优先；旧 sidecar 的 sharpness/denoise 种子迁移 ──
+    const _setRange = (id, val) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.value = val;
+      const l = document.getElementById(id + '-val');
+      if (l) l.textContent = this._sliderVal(id.slice(3));
+    };
+    const _sh = (edits && typeof edits.sharpen === 'object' && edits.sharpen) ? edits.sharpen : null;
+    if (_sh) {
+      _setRange('pe-sharpen-amount', Math.round(Number(_sh.amount) || 0));
+      _setRange('pe-sharpen-radius', Math.round((_sh.radius != null ? Number(_sh.radius) : 1.0) * 10));
+      _setRange('pe-sharpen-detail', Math.round(_sh.detail != null ? Number(_sh.detail) : 25));
+      _setRange('pe-sharpen-masking', Math.round(Number(_sh.masking) || 0));
+    } else {
+      const legacy = Number((edits && edits.sharpness) || 0);
+      if (legacy > 0.001) {
+        _setRange('pe-sharpen-amount', Math.min(150, Math.round(legacy * 150)));
+        _setRange('pe-sharpen-radius', Math.round(Math.max(0.5, Math.min(3.0, legacy * 2.0)) * 10));
+        _setRange('pe-sharpen-detail', 25);
+        _setRange('pe-sharpen-masking', 0);
+      } else {
+        _setRange('pe-sharpen-amount', 0);
+        _setRange('pe-sharpen-radius', 10);
+        _setRange('pe-sharpen-detail', 25);
+        _setRange('pe-sharpen-masking', 0);
+      }
+    }
+    const _nr = (edits && typeof edits.noise_reduction === 'object' && edits.noise_reduction) ? edits.noise_reduction : null;
+    if (_nr) {
+      _setRange('pe-nr-luminance', Math.round(Number(_nr.luminance) || 0));
+      _setRange('pe-nr-color', Math.round(Number(_nr.color) || 0));
+      _setRange('pe-nr-detail', Math.round(_nr.detail != null ? Number(_nr.detail) : 50));
+      _setRange('pe-nr-contrast', Math.round(Number(_nr.contrast) || 0));
+    } else {
+      const legacyNr = Number((edits && edits.denoise) || 0);
+      if (legacyNr > 0.001) {
+        _setRange('pe-nr-luminance', Math.min(100, Math.round(legacyNr * 5)));
+        _setRange('pe-nr-color', 0);
+        _setRange('pe-nr-detail', 50);
+        _setRange('pe-nr-contrast', 0);
+      } else {
+        _setRange('pe-nr-luminance', 0);
+        _setRange('pe-nr-color', 0);
+        _setRange('pe-nr-detail', 50);
+        _setRange('pe-nr-contrast', 0);
+      }
+    }
     Object.entries(edits).forEach(([k, v]) => {
+      if (k === 'sharpen' || k === 'noise_reduction') return;  // 已由上面预填
       // ── RAW 开发段：两个 select + 联动滑杆（手动色温/色调/曝光值住在 develop 里） ──
       if (k === 'develop') {
         const d = (v && typeof v === 'object') ? v : {};
@@ -2606,8 +2686,11 @@ const PhotoEdit = {
     { key: 'saturation', min: 0,   max: 20, def: 10, scale: 10, i18n: 'peSaturation', label: '饱和度' },
     { key: 'vibrance',   min: -10, max: 10, def: 0,  scale: 10, i18n: 'peVibrance',   label: '自然饱和度' },
     { key: 'warmth',     min: -10, max: 10, def: 0,  scale: 10, i18n: 'peWarmth',     label: '色温' },
+    { key: 'tint',       min: -10, max: 10, def: 0,  scale: 10, i18n: 'peWbTint',     label: '色调' },
     { key: 'shadows',    min: -10, max: 10, def: 0,  scale: 10, i18n: 'peShadows',    label: '阴影' },
     { key: 'highlights', min: -10, max: 10, def: 0,  scale: 10, i18n: 'peHighlights', label: '高光' },
+    { key: 'whites',     min: -10, max: 10, def: 0,  scale: 10, i18n: 'peWhites',     label: '白色色阶' },
+    { key: 'blacks',     min: -10, max: 10, def: 0,  scale: 10, i18n: 'peBlacks',     label: '黑色色阶' },
     { key: 'clarity',    min: -10, max: 10, def: 0,  scale: 10, i18n: 'peClarity',    label: '清晰度' },
     { key: 'texture',    min: -10, max: 10, def: 0,  scale: 10, i18n: 'peTexture',    label: '纹理' },
     { key: 'dehaze',     min: -10, max: 10, def: 0,  scale: 10, i18n: 'peDehaze',     label: '去雾' },
@@ -3490,6 +3573,37 @@ const PhotoEdit = {
     }
   },
 
+  async _exportLr() {
+    if (!this._path) return;
+    const btn = document.getElementById('pe-lr-export');
+    if (btn) btn.disabled = true;
+    try {
+      // 已有可映射 crs: 参数时先确认（会覆盖同名键；其它元数据/未映射 crs 保留）
+      try {
+        const pre = await window.api.sendCommand('import_lr_develop', { path: this._path });
+        if (pre && pre.ok && pre.edits && Object.keys(pre.edits).length) {
+          const ok = await Modal.showConfirm(t('peLrExport'), t('peLrExportConfirm'));
+          if (!ok) return;
+        }
+      } catch (_) { /* no sidecar / unreadable → proceed */ }
+      const edits = this._readEdits();
+      const r = await window.api.sendCommand('export_lr_xmp', { path: this._path, edits });
+      if (!r || r.error || r.ok === false) {
+        App.toast(t('peLrExportFail') + ((r && r.error) || 'unknown'), 'error');
+        return;
+      }
+      let msg = t('peLrExportDone', { n: (r.written || []).length });
+      if (r.unsupported && r.unsupported.length) {
+        msg += ' · ' + t('peLrExportUnsupported', { n: r.unsupported.length });
+      }
+      App.toast(msg, r.unsupported && r.unsupported.length ? 'warning' : 'success');
+    } catch (e) {
+      App.toast(t('peLrExportFail') + (e.message || ''), 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
   // ── 数值点击直输(LR 式) ──
 
   _openValInput(span) {
@@ -3635,7 +3749,7 @@ const PhotoEdit = {
   },
 
   _ratioValue() {
-    if (this._cropRatio === 'free') return null;
+    if (!this._cropRatio || this._cropRatio === 'free') return null;
     if (this._cropRatio === 'orig') {
       const eff = this._effDims();
       return eff ? eff.w / eff.h : null;
@@ -5453,6 +5567,30 @@ const PhotoEdit = {
         if (Object.keys(g).length) out[k] = g;
         return;
       }
+      if (k === 'sharpen' && typeof v === 'object') {
+        const amount = r3((v.amount || 0) * amt);
+        if (amount > 1e-3) {
+          out[k] = {
+            amount,
+            radius: v.radius != null ? v.radius : 1.0,
+            detail: v.detail != null ? v.detail : 25,
+            masking: v.masking != null ? v.masking : 0,
+          };
+        }
+        return;
+      }
+      if (k === 'noise_reduction' && typeof v === 'object') {
+        const lum = r3((v.luminance || 0) * amt);
+        const col = r3((v.color || 0) * amt);
+        if (lum > 1e-3 || col > 1e-3) {
+          out[k] = {
+            luminance: lum, color: col,
+            detail: v.detail != null ? v.detail : 50,
+            contrast: r3((v.contrast || 0) * amt),
+          };
+        }
+        return;
+      }
       if (k === 'masks' && Array.isArray(v)) {
         const ms = v.map(m => {
           const adjustments = {};
@@ -5885,7 +6023,8 @@ const PhotoEdit = {
     const scale = Math.min(W, H);
     this._spots.forEach((s, i) => {
       const sel = i === this._spotSel;
-      const col = s.mode === 'redeye' ? 'rgba(229,72,77,.95)' : 'rgba(255,255,255,.95)';
+      const col = s.mode === 'redeye' ? 'rgba(229,72,77,.95)'
+        : s.mode === 'remove' ? 'rgba(96,165,250,.95)' : 'rgba(255,255,255,.95)';
       const rad = (s.r || 0.03) * scale;
       ctx.strokeStyle = col;
       ctx.lineWidth = sel ? 2.5 : 1.5;

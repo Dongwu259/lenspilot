@@ -29,7 +29,8 @@ MASK_TYPES = ("linear", "radial", "brush", "luminance", "color", "sky",
 # 局部调整词汇表（默认值 = 全局滑杆默认；只存非默认项）
 ADJ_DEFAULTS = {
     "exposure": 0.0, "contrast": 1.0, "saturation": 1.0, "warmth": 0.0,
-    "shadows": 0.0, "highlights": 0.0, "sharpness": 0.0,
+    "tint": 0.0, "shadows": 0.0, "highlights": 0.0,
+    "whites": 0.0, "blacks": 0.0, "sharpness": 0.0,
     "clarity": 0.0, "texture": 0.0, "dehaze": 0.0, "vibrance": 0.0,
 }
 
@@ -294,7 +295,7 @@ def _mask_array(h, w, m, rgb01, pil_img=None):
 
 
 def _apply_local_adjustments(img, adj):
-    """11 项局部调整——与全局滑杆同一套函数语义（供蒙版混合）。"""
+    """14 项局部调整——与全局滑杆同一套函数语义（供蒙版混合）。"""
     from PIL import ImageEnhance
 
     ev = float(adj.get("exposure", 0.0) or 0.0)
@@ -318,6 +319,12 @@ def _apply_local_adjustments(img, adj):
             r = np.clip(r * (1.0 - 0.3 * (-warmth)), 0, 255)
         arr[..., 0], arr[..., 2] = r, b
         img = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
+    tint = float(adj.get("tint", 0.0) or 0.0)
+    if abs(tint) > 1e-3:
+        # + = magenta (reduce green), - = green (boost green)
+        arr = np.asarray(img, np.float32)
+        arr[..., 1] = np.clip(arr[..., 1] * (1.0 - 0.25 * tint), 0, 255)
+        img = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
     sh = float(adj.get("shadows", 0.0) or 0.0)
     hl = float(adj.get("highlights", 0.0) or 0.0)
     if abs(sh) > 1e-3 or abs(hl) > 1e-3:
@@ -330,11 +337,15 @@ def _apply_local_adjustments(img, adj):
         if abs(hl) > 1e-3:
             arr = np.clip(arr - hl * 0.5 * hm[..., None], 0, 1)
         img = Image.fromarray((arr * 255.0).astype(np.uint8))
+    from photo_s import grade as _g
+    wb = float(adj.get("whites", 0.0) or 0.0)
+    bb = float(adj.get("blacks", 0.0) or 0.0)
+    if abs(wb) > 1e-3 or abs(bb) > 1e-3:
+        img = _g.apply_whites_blacks(img, wb, bb)
     sp = float(adj.get("sharpness", 0.0) or 0.0)
     if sp > 1e-3:
         img = img.filter(ImageFilter.UnsharpMask(
             radius=max(0.5, sp * 2.0), percent=int(sp * 150), threshold=2))
-    from photo_s import grade as _g
     for key, fn in (("clarity", _g.apply_clarity), ("texture", _g.apply_texture),
                     ("dehaze", _g.apply_dehaze), ("vibrance", _g.apply_vibrance)):
         v = float(adj.get(key, 0.0) or 0.0)

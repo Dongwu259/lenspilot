@@ -3,7 +3,7 @@ from PyInstaller.utils.hooks import collect_all
 
 datas = [('app_config.json', '.'), ('luts', 'luts')]
 binaries = []
-hiddenimports = ['copy_card', 'photo_scorer', 'cloud_uploader', 'ftp_server', 'folder_watcher', 'agent_module', 'agent_watcher', 'mcp_client_manager', 'skill_loader', 'drive_detector', 'drive_detector_linux', 'drive_detector_mac', 'drive_detector_win', 'utils', 'model_loader', 'camera_backend', 'reference_library', 'shooting_coach', 'photo_tagger', 'editor_presets', 'torch', 'torchvision']
+hiddenimports = ['copy_card', 'photo_scorer', 'cloud_uploader', 'ftp_server', 'folder_watcher', 'agent_module', 'agent_watcher', 'mcp_client_manager', 'skill_loader', 'drive_detector', 'drive_detector_linux', 'drive_detector_mac', 'drive_detector_win', 'utils', 'model_loader', 'camera_backend', 'reference_library', 'shooting_coach', 'photo_tagger', 'editor_presets', 'export_presets', 'export_formats', 'torch', 'torchvision']
 tmp_ret = collect_all('mcp')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('torch')

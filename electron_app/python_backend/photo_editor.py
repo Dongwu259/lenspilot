@@ -352,6 +352,7 @@ def handle_reset_edits(params):
 _BATCH_FIELD_GROUPS = {
     "tone": {
         "exposure", "contrast", "saturation", "warmth", "shadows", "highlights",
+        "whites", "blacks", "sharpen", "noise_reduction",
         "sharpness", "wb_temp", "wb_tint", "lut_file", "log_curve", "denoise",
         "auto_levels", "auto_exposure", "grayscale", "sepia", "srgb", "vibrance",
         "clarity", "texture", "dehaze", "levels", "curves", "hsl",
@@ -1188,7 +1189,103 @@ _EXPORT_FORMATS = {
     "WEBP": (".webp", "WEBP"),
     "TIFF": (".tif", "TIFF"),
     "TIFF16": (".tif", None),   # RAW 16-bit 直出（pil_fmt None → 走 tifffile 分支）
+    "PSD": (".psd", "PSD"),     # 0.14.0 扁平 8-bit PSD（export_formats.save_psd）
+    "HEIC": (".heic", "HEIF"),  # 0.14.0 pillow_heif
+    "AVIF": (".avif", "AVIF"),  # 0.14.0 pillow_heif
 }
+
+_EXPORT_WIN_RESERVED = frozenset(
+    ["CON", "PRN", "AUX", "NUL"]
+    + [f"COM{i}" for i in range(1, 10)]
+    + [f"LPT{i}" for i in range(1, 10)])
+
+
+def _export_rename_meta(path):
+    """导出重命名 token 元数据（年份/日期/相机/镜头/ISO/焦距/快门/光圈）。"""
+    meta = {"year": "", "month": "", "day": "", "date": "", "time": "",
+            "camera": "", "make": "", "lens": "", "iso": "", "focal": "",
+            "shutter": "", "aperture": "",
+            "original": os.path.splitext(os.path.basename(path))[0]}
+
+    def clean(s):
+        return str(s or "").replace("\x00", "").strip()[:60]
+
+    try:
+        from catalog_meta import read_metadata
+        m = read_metadata(path) or {}
+        meta["camera"] = clean(m.get("camera"))
+        meta["lens"] = clean(m.get("lens"))
+        iso = m.get("iso")
+        meta["iso"] = "".join(ch for ch in str(iso) if ch.isdigit()) if iso else ""
+        fl = m.get("focal_length")
+        if fl:
+            try:
+                meta["focal"] = f"{int(round(float(fl)))}mm"
+            except (TypeError, ValueError):
+                pass
+        meta["shutter"] = clean(m.get("shutter"))
+        ap = m.get("aperture")
+        if ap:
+            try:
+                meta["aperture"] = f"f{float(ap):g}"
+            except (TypeError, ValueError):
+                pass
+        ts = m.get("date_taken")
+        if ts:
+            import datetime
+            dt = datetime.datetime.fromtimestamp(int(ts))
+            meta["year"] = f"{dt.year:04d}"
+            meta["month"] = f"{dt.month:02d}"
+            meta["day"] = f"{dt.day:02d}"
+            meta["date"] = f"{meta['year']}-{meta['month']}-{meta['day']}"
+            meta["time"] = f"{dt.hour:02d}-{dt.minute:02d}-{dt.second:02d}"
+    except Exception:
+        pass
+    if not meta["camera"] or not meta["date"] or not meta["make"]:
+        try:
+            from PIL import Image
+            from photo_s.engine import _extract_exif_metadata
+            with Image.open(path) as im:
+                em = _extract_exif_metadata(im, path)
+            for k in ("year", "month", "day", "date", "time", "camera", "make",
+                      "iso", "focal"):
+                if not meta.get(k) and em.get(k):
+                    meta[k] = em[k]
+        except Exception:
+            pass
+    return meta
+
+
+def _render_export_stem(path, template, seq):
+    """按模板渲染导出文件名 stem；净化 Windows 非法字符/保留名/长度。"""
+    import re
+    tpl = str(template or "").strip()
+    if not tpl:
+        return os.path.splitext(os.path.basename(path))[0] + "_edit"
+    meta = _export_rename_meta(path)
+    out = tpl
+    for k, v in meta.items():
+        out = out.replace("{" + k + "}", str(v or ""))
+    out = re.sub(r"\{seq(?::(\d+))?\}",
+                 lambda m: str(seq).zfill(int(m.group(1))) if m.group(1)
+                 else f"{seq:03d}", out)
+    out = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", out)
+    out = out.strip().rstrip(". ")
+    if not out:
+        out = meta["original"] + "_edit"
+    if out.split(".")[0].upper() in _EXPORT_WIN_RESERVED:
+        out = "_" + out
+    return out[:120]
+
+
+def _export_unique_template_path(dest_dir, stem, ext):
+    """模板命名版唯一路径：stem.ext → stem_1.ext（绝不覆盖）。"""
+    out = os.path.join(dest_dir, f"{stem}{ext}")
+    n = 1
+    while os.path.exists(out):
+        out = os.path.join(dest_dir, f"{stem}_{n}{ext}")
+        n += 1
+    return out
 
 
 def _edits_only_develop(edits):
@@ -1239,12 +1336,18 @@ def _export_unique_path(dest_dir, stem, ext):
          params_schema={"type": "object", "properties": {
              "paths": {"type": "array", "items": {"type": "string"}},
              "dest_dir": {"type": "string"},
-             "format": {"type": "string", "description": "JPEG/PNG/WEBP/TIFF，默认 JPEG"},
+             "format": {"type": "string",
+                        "description": "JPEG/PNG/WEBP/TIFF/TIFF16/PSD/HEIC/AVIF，默认 JPEG"},
              "quality": {"type": "integer", "description": "1-100，默认 90"},
              "max_long_edge": {"type": "integer", "description": "长边封顶，0=原图"},
              "color_space": {"type": "string", "description": "srgb/original"},
              "watermark": {"type": "object",
                            "description": "{type:'text'|'image', text, path, position, opacity, scale} 或 null"},
+             "rename_template": {"type": "string",
+                                 "description": "重命名模板（空=原名_edit）；{original} {date} {time} {camera} {lens} {iso} {focal} {shutter} {aperture} {seq} / {seq:4}"},
+             "start_seq": {"type": "integer", "description": "重命名起始序号（默认 1）"},
+             "output_sharpen": {"type": "object",
+                                "description": "{amount: 0..2, media: 'screen'|'matte'|'glossy'} 或 null"},
              "task_id": {"type": "string", "description": "可取消任务 id"}},
           "required": ["paths", "dest_dir"], "additionalProperties": False})
 def handle_batch_export_edited(params):
@@ -1274,6 +1377,13 @@ def handle_batch_export_edited(params):
         max_edge = 0
     color_space = params.get("color_space") or "srgb"
     wm = params.get("watermark") or None
+    rename_template = str(params.get("rename_template") or "").strip()
+    try:
+        start_seq = max(1, min(999999, int(params.get("start_seq") or 1)))
+    except (TypeError, ValueError):
+        start_seq = 1
+    osh = params.get("output_sharpen")
+    output_sharpen = osh if isinstance(osh, dict) else None
 
     try:
         os.makedirs(dest_dir, exist_ok=True)
@@ -1285,6 +1395,8 @@ def handle_batch_export_edited(params):
     exported = 0
     cancelled = False
     errors = []
+    notes = []
+    files = []
 
     for i, path in enumerate(paths):
         if _batch_is_cancelled(task_id):
@@ -1299,14 +1411,23 @@ def handle_batch_export_edited(params):
             # 8-bit 进出，掺了就回退 8-bit TIFF，诚实不虚标位深）。
             if fmt == "TIFF16" and _edits_only_develop(file_edits) \
                     and raw_develop.AVAILABLE and raw_develop.is_raw(path):
-                out_path = _export_unique_path(dest_dir,
-                                               os.path.splitext(name)[0], ext)
+                if rename_template:
+                    stem = _render_export_stem(path, rename_template,
+                                               start_seq + exported)
+                    out_path = _export_unique_template_path(dest_dir, stem, ext)
+                else:
+                    out_path = _export_unique_path(dest_dir,
+                                                   os.path.splitext(name)[0], ext)
                 size = _save_tiff16(path, file_edits, out_path, max_edge,
                                     cancel_check=lambda: _batch_is_cancelled(task_id))
                 exported += 1
+                files.append(out_path)
                 send_event("batch_export_progress",
                            {"current": i + 1, "total": total, "name": name})
                 continue
+            if fmt == "TIFF16":
+                notes.append(f"{name}: 非 RAW 或含显示域编辑，输出 8-bit TIFF"
+                             "（16-bit 仅支持 RAW develop-only）")
             img, _sw, _sh = _load_edit_base(path, file_edits)
             if img is None:
                 raise ValueError("load failed")
@@ -1322,6 +1443,18 @@ def handle_batch_export_edited(params):
                 scale = max_edge / max(w, h)
                 out = out.resize((max(1, round(w * scale)), max(1, round(h * scale))),
                                  Image.LANCZOS)
+
+            # 输出锐化（0.14.0）：缩放后、色彩管理/水印之前；按介质缩放强度
+            if output_sharpen:
+                try:
+                    amt = float(output_sharpen.get("amount") or 0.0)
+                    media = str(output_sharpen.get("media") or "screen").lower()
+                    factor = {"screen": 1.0, "matte": 1.25, "glossy": 0.8}.get(media, 1.0)
+                    if amt > 1e-3:
+                        from photo_s.grade import apply_export_sharpen
+                        out = apply_export_sharpen(out, amount=min(2.5, amt * factor))
+                except Exception as e:
+                    send_log(f"batch_export: output sharpen skipped: {e}", "warn")
 
             # 色彩空间:sRGB 打标 / 保留原始 ICC
             if color_space == "srgb":
@@ -1362,8 +1495,12 @@ def handle_batch_export_edited(params):
 
             if _batch_is_cancelled(task_id):
                 raise OperationCancelled()
-            out_path = _export_unique_path(
-                dest_dir, os.path.splitext(name)[0], ext)
+            if rename_template:
+                stem = _render_export_stem(path, rename_template, start_seq + exported)
+                out_path = _export_unique_template_path(dest_dir, stem, ext)
+            else:
+                out_path = _export_unique_path(
+                    dest_dir, os.path.splitext(name)[0], ext)
             save_kw = {}
             if pil_fmt in ("JPEG", "WEBP"):
                 save_kw["quality"] = quality
@@ -1376,10 +1513,17 @@ def handle_batch_export_edited(params):
                 (src_info.get("icc_profile") if color_space != "srgb" else None)
             if icc:
                 save_kw["icc_profile"] = icc
-            if out.mode not in ("RGB", "L") and pil_fmt == "JPEG":
+            if out.mode not in ("RGB", "L") and pil_fmt in ("JPEG", "PSD", "HEIF", "AVIF"):
                 out = out.convert("RGB")
-            out.save(out_path, pil_fmt, **save_kw)
+            if fmt in ("PSD", "HEIC", "AVIF"):
+                from export_formats import save_export_image
+                save_export_image(out, out_path, fmt, quality=quality,
+                                  pil_fmt=pil_fmt, save_kw=save_kw,
+                                  icc_profile=icc)
+            else:
+                out.save(out_path, pil_fmt, **save_kw)
             exported += 1
+            files.append(out_path)
         except OperationCancelled:
             cancelled = True
             break
@@ -1393,6 +1537,7 @@ def handle_batch_export_edited(params):
     return {
         "ok": True, "cancelled": cancelled, "exported": exported, "failed": len(errors),
         "errors": errors[:20], "dest_dir": dest_dir,
+        "notes": notes[:50], "files": files[:200],
     }
 
 

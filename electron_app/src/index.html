@@ -676,6 +676,7 @@
         <div id="pe-spot-bar" class="hidden">
           <button class="pe-crop-ratio active" data-sm="heal" data-i18n="peSpotHeal">修复</button>
           <button class="pe-crop-ratio" data-sm="clone" data-i18n="peSpotClone">仿制</button>
+          <button class="pe-crop-ratio" data-sm="remove" data-i18n="peSpotRemove">移除</button>
           <button class="pe-crop-ratio" data-sm="redeye" data-i18n="peSpotRedeye">红眼</button>
           <label class="hint" style="display:flex;align-items:center;gap:4px;white-space:nowrap"><span data-i18n="peSpotRadius">半径</span>
             <input type="range" id="pe-spot-radius" min="6" max="60" value="18" step="1" style="width:90px"></label>
@@ -879,7 +880,8 @@
           <div class="edit-slider-row"><span><i class="ph ph-thermometer-simple"></i> <span data-i18n="peWarmth">色温</span></span><input type="range" id="pe-warmth" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-warmth-val">0.0</span></div>
           <div class="edit-slider-row"><span><i class="ph ph-mountains"></i> <span data-i18n="peShadows">阴影</span></span><input type="range" id="pe-shadows" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-shadows-val">0.0</span></div>
           <div class="edit-slider-row"><span><i class="ph ph-stars"></i> <span data-i18n="peHighlights">高光</span></span><input type="range" id="pe-highlights" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-highlights-val">0.0</span></div>
-          <div class="edit-slider-row"><span><i class="ph ph-knife"></i> <span data-i18n="peSharpness">锐度</span></span><input type="range" id="pe-sharpness" min="0" max="20" value="0" step="1"><span class="edit-val" id="pe-sharpness-val">0.0</span></div>
+          <div class="edit-slider-row"><span><i class="ph ph-sun-horizon"></i> <span data-i18n="peWhites">白色色阶</span></span><input type="range" id="pe-whites" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-whites-val">0.0</span></div>
+          <div class="edit-slider-row"><span><i class="ph ph-moon"></i> <span data-i18n="peBlacks">黑色色阶</span></span><input type="range" id="pe-blacks" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-blacks-val">0.0</span></div>
           <div class="pe-section pe-section-toggle open" id="pe-lr-toggle" data-section="lr"><i class="ph ph-caret-right"></i> <span class="pe-sec-drag" draggable="true" data-drag="lr" data-i18n-title="peDragSort" title="拖动排序"><i class="ph ph-dots-six-vertical"></i></span> <span data-i18n="peLrSection">调色 (LR)</span>
             <span class="pe-sec-tools">
               <button class="pe-sec-btn" data-solo="lr" data-i18n-title="peSoloTip" title="Solo：只看本段"><i class="ph ph-arrows-out-simple"></i></button>
@@ -888,12 +890,22 @@
             </span>
           </div>
           <div class="pe-lr-wrap open" id="pe-lr-wrap"><div class="pe-lr-inner">
-            <div class="pe-lr-import-row"><button id="pe-lr-import" class="btn btn-outline btn-sm" data-i18n-title="peLrImportTip" title="读取同目录 .xmp sidecar 中 Lightroom 的修改参数并映射到本编辑器"><i class="ph ph-file-code"></i> <span data-i18n="peLrImport">导入 LR 修改参数</span></button></div>
+            <div class="pe-lr-import-row"><button id="pe-lr-import" class="btn btn-outline btn-sm" data-i18n-title="peLrImportTip" title="读取同目录 .xmp sidecar 中 Lightroom 的修改参数并映射到本编辑器"><i class="ph ph-file-code"></i> <span data-i18n="peLrImport">导入 LR 修改参数</span></button><button id="pe-lr-export" class="btn btn-outline btn-sm" data-i18n-title="peLrExportTip" title="把当前编辑参数写入同目录 .xmp sidecar 的 crs: 字段，供 Lightroom 读取"><i class="ph ph-file-arrow-up"></i> <span data-i18n="peLrExport">写入 Lightroom XMP</span></button></div>
             <div class="edit-slider-row"><span><i class="ph ph-flower"></i> <span data-i18n="peVibrance">自然饱和度</span></span><input type="range" id="pe-vibrance" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-vibrance-val">0.0</span></div>
             <div class="edit-slider-row"><span><i class="ph ph-eyedropper"></i> <span data-i18n="peWbTint">色调</span></span><input type="range" id="pe-wb-tint" class="pe-grad-tint" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-wb-tint-val">0</span></div>
             <div class="edit-slider-row"><span><i class="ph ph-crosshair"></i> <span data-i18n="peClarity">清晰度</span></span><input type="range" id="pe-clarity" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-clarity-val">0.0</span></div>
             <div class="edit-slider-row"><span><i class="ph ph-dots-nine"></i> <span data-i18n="peTexture">纹理</span></span><input type="range" id="pe-texture" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-texture-val">0.0</span></div>
             <div class="edit-slider-row"><span><i class="ph ph-cloud-fog"></i> <span data-i18n="peDehaze">去雾</span></span><input type="range" id="pe-dehaze" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-dehaze-val">0.0</span></div>
+            <div class="pe-subsection"><i class="ph ph-knife"></i> <span data-i18n="peDetailSection">细节</span></div>
+            <div class="edit-slider-row"><span><i class="ph ph-knife"></i> <span data-i18n="peSharpenAmount">锐化数量</span></span><input type="range" id="pe-sharpen-amount" min="0" max="150" value="0" step="1"><span class="edit-val" id="pe-sharpen-amount-val">0</span></div>
+            <div class="edit-slider-row"><span><i class="ph ph-circle"></i> <span data-i18n="peSharpenRadius">锐化半径</span></span><input type="range" id="pe-sharpen-radius" min="1" max="30" value="10" step="1"><span class="edit-val" id="pe-sharpen-radius-val">1.0</span></div>
+            <div class="edit-slider-row"><span><i class="ph ph-dots-three"></i> <span data-i18n="peSharpenDetail">锐化细节</span></span><input type="range" id="pe-sharpen-detail" min="0" max="100" value="25" step="1"><span class="edit-val" id="pe-sharpen-detail-val">25</span></div>
+            <div class="edit-slider-row"><span><i class="ph ph-selection"></i> <span data-i18n="peSharpenMasking">锐化蒙版</span></span><input type="range" id="pe-sharpen-masking" min="0" max="100" value="0" step="1"><span class="edit-val" id="pe-sharpen-masking-val">0</span></div>
+            <div class="pe-subsection"><i class="ph ph-waves"></i> <span data-i18n="peNrSection">降噪</span></div>
+            <div class="edit-slider-row"><span><i class="ph ph-sun"></i> <span data-i18n="peNrLuminance">明亮度</span></span><input type="range" id="pe-nr-luminance" min="0" max="100" value="0" step="1"><span class="edit-val" id="pe-nr-luminance-val">0</span></div>
+            <div class="edit-slider-row"><span><i class="ph ph-drop-half"></i> <span data-i18n="peNrColor">颜色</span></span><input type="range" id="pe-nr-color" min="0" max="100" value="0" step="1"><span class="edit-val" id="pe-nr-color-val">0</span></div>
+            <div class="edit-slider-row"><span><i class="ph ph-dots-nine"></i> <span data-i18n="peNrDetail">细节</span></span><input type="range" id="pe-nr-detail" min="0" max="100" value="50" step="1"><span class="edit-val" id="pe-nr-detail-val">50</span></div>
+            <div class="edit-slider-row"><span><i class="ph ph-sliders"></i> <span data-i18n="peNrContrast">对比度</span></span><input type="range" id="pe-nr-contrast" min="0" max="100" value="0" step="1"><span class="edit-val" id="pe-nr-contrast-val">0</span></div>
             <div class="pe-subsection"><i class="ph ph-chart-line"></i> <span data-i18n="peLevels">色阶</span></div>
             <div class="edit-slider-row"><span><i class="ph ph-moon"></i> <span data-i18n="peLevelsBlack">黑场</span></span><input type="range" id="pe-levels-black" min="0" max="128" value="0" step="1"><span class="edit-val" id="pe-levels-black-val">0</span></div>
             <div class="edit-slider-row"><span><i class="ph ph-sun-horizon"></i> <span data-i18n="peLevelsWhite">白场</span></span><input type="range" id="pe-levels-white" min="128" max="255" value="255" step="1"><span class="edit-val" id="pe-levels-white-val">255</span></div>
@@ -1072,7 +1084,6 @@
               <option value="VLOG">V-Log</option>
               <option value="HLG">HLG</option>
             </select></div>
-          <div class="edit-slider-row"><span><i class="ph ph-waves"></i> <span data-i18n="peDenoise">降噪</span></span><input type="range" id="pe-denoise" min="0" max="20" value="0" step="1"><span class="edit-val" id="pe-denoise-val">0</span></div>
           <div class="edit-slider-row"><span><i class="ph ph-sun-dim"></i> <span data-i18n="peAutoExposure">自动曝光</span></span><input type="range" id="pe-auto-exposure" min="0" max="100" value="0" step="5"><span class="edit-val" id="pe-auto-exposure-val">关</span></div>
           <div class="edit-row"><span class="edit-label"><i class="ph ph-gauge"></i> <span data-i18n="peAutoLevels">自动色阶</span></span><input type="checkbox" id="pe-auto-levels" class="pe-checkbox"></div>
           <div class="edit-row"><span class="edit-label"><i class="ph ph-drop"></i> <span data-i18n="peGrayscale">黑白</span></span><input type="checkbox" id="pe-grayscale" class="pe-checkbox"></div>
@@ -1157,9 +1168,14 @@
           <button id="pex-close" class="btn btn-outline btn-sm dd-close-btn" data-i18n-title="close" title="关闭"><i class="ph ph-x"></i></button>
         </div>
         <div class="pex-body">
+          <div class="pex-row"><label data-i18n="pexPreset">导出预设</label>
+            <select id="pex-preset" class="pex-input"><option value="" data-i18n="pexPresetCustom">自定义</option></select>
+            <button id="pex-preset-save" class="btn btn-outline btn-sm" data-i18n="pexPresetSave">保存预设</button>
+            <button id="pex-preset-del" class="btn btn-ghost btn-sm hidden" data-i18n-title="delete" title="删除"><i class="ph ph-trash"></i></button>
+          </div>
           <div class="pex-row"><label data-i18n="pexFormat">格式</label>
             <select id="pex-format" class="pex-input">
-              <option value="JPEG" selected>JPEG</option><option value="PNG">PNG</option><option value="WEBP">WebP</option><option value="TIFF">TIFF</option><option value="TIFF16" data-i18n="pexFormatTiff16">16-bit TIFF (RAW)</option>
+              <option value="JPEG" selected>JPEG</option><option value="PNG">PNG</option><option value="WEBP">WebP</option><option value="TIFF">TIFF</option><option value="TIFF16" data-i18n="pexFormatTiff16">16-bit TIFF (RAW)</option><option value="PSD">PSD</option><option value="HEIC">HEIC</option><option value="AVIF">AVIF</option>
             </select></div>
           <div class="pex-row" id="pex-quality-row"><label data-i18n="pexQuality">质量</label>
             <input type="range" id="pex-quality" min="60" max="100" step="1" value="90" style="flex:1"><b id="pex-quality-val">90</b></div>
@@ -1171,6 +1187,11 @@
               <option value="custom" data-i18n="pexSizeCustom">自定义…</option>
             </select>
             <input type="number" id="pex-size-custom" class="pex-input hidden" min="100" max="10000" step="10" value="2048" style="width:96px"></div>
+          <div class="pex-row"><label data-i18n="pexRename">重命名</label>
+            <input type="text" id="pex-rename-template" class="pex-input" placeholder="{original}_edit" style="flex:1">
+            <span style="font-size:11px;color:var(--text3);white-space:nowrap" data-i18n="pexRenameSeq">起始序号</span>
+            <input type="number" id="pex-rename-seq" class="pex-input" min="1" max="999999" step="1" value="1" style="width:70px"></div>
+          <div class="pex-row" style="margin-top:-4px"><small class="pex-hint" data-i18n="pexRenameHint"></small></div>
           <div class="pex-row"><label data-i18n="pexColor">色彩空间</label>
             <select id="pex-color" class="pex-input">
               <option value="srgb" selected>sRGB</option><option value="original" data-i18n="pexColorOrig">保留原始 ICC</option>
@@ -1212,6 +1233,15 @@
             <div class="pex-row"><label data-i18n="pexWmImageScale">大小</label>
               <input type="range" id="pex-wm-img-scale" min="5" max="50" step="1" value="15" style="flex:1"><b id="pex-wm-img-scale-val">15%</b></div>
           </div>
+          <div class="pex-row"><label data-i18n="pexOutSharpen">输出锐化</label>
+            <select id="pex-out-sharpen" class="pex-input">
+              <option value="" data-i18n="pexOutSharpenOff" selected>关闭</option>
+              <option value="screen" data-i18n="pexOutSharpenScreen">屏幕</option>
+              <option value="matte" data-i18n="pexOutSharpenMatte">哑光</option>
+              <option value="glossy" data-i18n="pexOutSharpenGlossy">光面</option>
+            </select>
+            <input type="range" id="pex-out-sharpen-amount" min="0" max="200" value="75" step="5" style="flex:1;max-width:110px">
+            <b id="pex-out-sharpen-amount-val">75%</b></div>
           <div class="pex-row"><label data-i18n="pexDest">导出位置</label>
             <input type="text" id="pex-dest" class="pex-input" readonly data-i18n-placeholder="pexDestPl" placeholder="选择导出文件夹..." style="flex:1">
             <button id="pex-dest-browse" class="btn btn-outline btn-sm" data-i18n="browseDots">浏览...</button></div>
@@ -1342,7 +1372,15 @@
                 <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catPersonalRating">个人星级</div><div id="cat-insp-stars" class="cat-stars"></div></div>
                 <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catColorLabel">色标</div><div id="cat-insp-labels" class="cat-labels"></div></div>
                 <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catFlag">旗标</div><div id="cat-insp-flags" class="cat-flags"></div></div>
-                <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catKeywords">关键词</div><div id="cat-insp-keywords" class="cat-kw-chips"></div><input id="cat-kw-input" class="cat-kw-input" data-i18n-placeholder="catAddKeyword" placeholder="添加关键词，回车确认"></div>
+                <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catKeywords">关键词</div><div id="cat-insp-keywords" class="cat-kw-chips"></div><input id="cat-kw-input" class="cat-kw-input" data-i18n-placeholder="catAddKeyword" placeholder="添加关键词，回车确认"><div class="cat-insp-hint" data-i18n="catKwHierHint">用 | 分隔层级，如 地点|江苏|苏州（也支持 /）</div></div>
+                <div class="cat-insp-section">
+                  <div class="cat-insp-label" data-i18n="catMetaSection">元数据</div>
+                  <input id="cat-meta-title" class="cat-meta-input" maxlength="512" data-i18n-placeholder="catMetaTitle" placeholder="标题">
+                  <textarea id="cat-meta-caption" class="cat-meta-input cat-meta-textarea" rows="2" maxlength="4096" data-i18n-placeholder="catMetaCaption" placeholder="说明"></textarea>
+                  <input id="cat-meta-creator" class="cat-meta-input" maxlength="256" data-i18n-placeholder="catMetaCreator" placeholder="作者">
+                  <input id="cat-meta-copyright" class="cat-meta-input" maxlength="512" data-i18n-placeholder="catMetaCopyright" placeholder="版权">
+                  <input id="cat-meta-location" class="cat-meta-input" maxlength="256" data-i18n-placeholder="catMetaLocation" placeholder="地点">
+                </div>
                 <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catExif">拍摄信息</div><div id="cat-insp-exif" class="cat-exif"></div></div>
                 <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catCollections">收藏夹</div><div id="cat-insp-collections" class="cat-insp-collections"></div></div>
                 <button id="cat-open-editor" class="btn btn-primary btn-sm cat-open-btn"><i class="ph ph-sliders-horizontal"></i> <span data-i18n="catOpenEditor">在编辑器打开</span></button>
@@ -1354,7 +1392,16 @@
                 <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catPersonalRating">个人星级</div><div id="cat-bulk-stars" class="cat-stars"></div></div>
                 <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catColorLabel">色标</div><div id="cat-bulk-labels" class="cat-labels"></div></div>
                 <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catFlag">旗标</div><div id="cat-bulk-flags" class="cat-flags"></div></div>
-                <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catKeywords">关键词</div><input id="cat-bulk-kw-input" class="cat-kw-input" data-i18n-placeholder="catAddKeyword" placeholder="添加关键词，回车确认"></div>
+                <div class="cat-insp-section"><div class="cat-insp-label" data-i18n="catKeywords">关键词</div><input id="cat-bulk-kw-input" class="cat-kw-input" data-i18n-placeholder="catAddKeyword" placeholder="添加关键词，回车确认"><div class="cat-insp-hint" data-i18n="catKwHierHint">用 | 分隔层级，如 地点|江苏|苏州（也支持 /）</div></div>
+                <div class="cat-insp-section">
+                  <div class="cat-insp-label" data-i18n="catMetaSection">元数据 <span class="cat-insp-hint" data-i18n="catBulkMetaHint">留空表示不修改</span></div>
+                  <input id="cat-bulk-meta-title" class="cat-meta-input" maxlength="512" data-i18n-placeholder="catMetaTitle" placeholder="标题">
+                  <textarea id="cat-bulk-meta-caption" class="cat-meta-input cat-meta-textarea" rows="2" maxlength="4096" data-i18n-placeholder="catMetaCaption" placeholder="说明"></textarea>
+                  <input id="cat-bulk-meta-creator" class="cat-meta-input" maxlength="256" data-i18n-placeholder="catMetaCreator" placeholder="作者">
+                  <input id="cat-bulk-meta-copyright" class="cat-meta-input" maxlength="512" data-i18n-placeholder="catMetaCopyright" placeholder="版权">
+                  <input id="cat-bulk-meta-location" class="cat-meta-input" maxlength="256" data-i18n-placeholder="catMetaLocation" placeholder="地点">
+                  <button id="cat-bulk-meta-apply" class="btn btn-outline btn-sm" data-i18n="catMetaApply">应用到选中</button>
+                </div>
                 <button id="cat-bulk-collection" class="btn btn-outline btn-sm" data-i18n="catAddToCollection">加入收藏夹…</button>
                 <button id="cat-bulk-delete" class="btn btn-danger btn-sm" data-i18n="catDeleteFiles">删除文件…</button>
               </div>

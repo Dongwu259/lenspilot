@@ -21,7 +21,7 @@ from queue import Queue, Empty
 from service import send_log
 from utils import get_user_data_dir
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _db_path = os.path.join(get_user_data_dir(), "catalog.db")
 _scores_db_path = os.path.join(get_user_data_dir(), "scores.db")
@@ -119,6 +119,11 @@ def _init():
                 rating INTEGER DEFAULT 0,
                 label TEXT DEFAULT '',
                 flag INTEGER DEFAULT 0,
+                title TEXT DEFAULT '',
+                caption TEXT DEFAULT '',
+                creator TEXT DEFAULT '',
+                copyright TEXT DEFAULT '',
+                location TEXT DEFAULT '',
                 meta_updated_at INTEGER,
                 imported_at INTEGER NOT NULL,
                 online INTEGER DEFAULT 1
@@ -155,6 +160,12 @@ def _init():
                 created_at INTEGER NOT NULL
             );
         """)
+        # v2（0.14.0）：IPTC 元数据列；老库仅 ADD COLUMN，不重建表、不丢数据
+        have_cols = {r[1] for r in conn.execute("PRAGMA table_info(photos)").fetchall()}
+        for col in ("title", "caption", "creator", "copyright", "location"):
+            if col not in have_cols:
+                conn.execute(
+                    f"ALTER TABLE photos ADD COLUMN {col} TEXT DEFAULT ''")
         cur = conn.execute("PRAGMA user_version")
         if (cur.fetchone()[0] or 0) < SCHEMA_VERSION:
             conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
@@ -305,6 +316,15 @@ def photo_scan_state(root_id):
         _release(conn)
 
 
+def normalize_keyword(name, max_depth=6):
+    """规范化关键词：`|` 为层级分隔符，兼容 `/` 输入，去空段并限制深度。"""
+    s = str(name or "").strip()
+    if not s:
+        return ""
+    parts = [p.strip() for p in s.replace("|", "/").split("/") if p.strip()]
+    return "|".join(parts[:max_depth])
+
+
 def photo_upsert_batch(root_id, rows):
     """批量插入/更新扫描结果。rows: dicts（path/name/rel_dir/ext/size/mtime/
     width/height/is_raw/camera/.../date_taken/date_src；新行可带 keywords 列表）。
@@ -323,8 +343,10 @@ def photo_upsert_batch(root_id, rows):
                         root_id, path, name, rel_dir, ext, size, mtime,
                         width, height, is_raw, camera, lens, iso, aperture,
                         shutter, focal_length, date_taken, date_src,
-                        rating, label, flag, meta_updated_at, imported_at, online)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)
+                        rating, label, flag,
+                        title, caption, creator, copyright, location,
+                        meta_updated_at, imported_at, online)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)
                     ON CONFLICT(path) DO UPDATE SET
                         root_id=excluded.root_id, name=excluded.name,
                         rel_dir=excluded.rel_dir, ext=excluded.ext,
@@ -346,6 +368,9 @@ def photo_upsert_batch(root_id, rows):
                     max(0, min(5, int(r.get("rating") or 0))), r.get("label") or "",
                     1 if int(r.get("flag") or 0) > 0 else
                     (-1 if int(r.get("flag") or 0) < 0 else 0),
+                    str(r.get("title") or "")[:512], str(r.get("caption") or "")[:4096],
+                    str(r.get("creator") or "")[:256], str(r.get("copyright") or "")[:512],
+                    str(r.get("location") or "")[:256],
                     now if r.get("_xmp_seeded") else None,
                     now))
                 kws = r.get("keywords") or []
@@ -480,10 +505,14 @@ def photo_query(root_id=None, rel_dir=None, collection_id=None, keyword=None,
                      "WHERE cp.photo_id=p.id AND cp.collection_id=?)")
         args.append(int(collection_id))
     if keyword:
+        # 层级关键词：父级命中自身及所有后代（父|子|…）
+        kw = str(keyword).strip()
         where.append("EXISTS (SELECT 1 FROM photo_keywords pk "
                      "JOIN keywords k ON k.id=pk.keyword_id "
-                     "WHERE pk.photo_id=p.id AND k.name=? COLLATE NOCASE)")
-        args.append(keyword)
+                     "WHERE pk.photo_id=p.id AND (k.name=? COLLATE NOCASE "
+                     "OR k.name LIKE ? ESCAPE '\\' COLLATE NOCASE))")
+        args.append(kw)
+        args.append(_like_escape(kw) + "|%")
     if rating_min is not None:
         where.append("p.rating>=?")
         args.append(int(rating_min))
@@ -501,11 +530,14 @@ def photo_query(root_id=None, rel_dir=None, collection_id=None, keyword=None,
     if text:
         like = "%" + _like_escape(text) + "%"
         where.append("(p.name LIKE ? ESCAPE '\\' OR p.camera LIKE ? ESCAPE '\\' "
-                     "OR p.lens LIKE ? ESCAPE '\\' OR EXISTS ("
+                     "OR p.lens LIKE ? ESCAPE '\\' OR p.title LIKE ? ESCAPE '\\' "
+                     "OR p.caption LIKE ? ESCAPE '\\' OR p.creator LIKE ? ESCAPE '\\' "
+                     "OR p.copyright LIKE ? ESCAPE '\\' OR p.location LIKE ? ESCAPE '\\' "
+                     "OR EXISTS ("
                      "SELECT 1 FROM photo_keywords pk JOIN keywords k "
                      "ON k.id=pk.keyword_id WHERE pk.photo_id=p.id "
                      "AND k.name LIKE ? ESCAPE '\\'))")
-        args += [like, like, like, like]
+        args += [like, like, like, like, like, like, like, like, like]
 
     limit = max(1, min(int(limit or 200), 1000))
     offset = max(0, int(offset or 0))
@@ -760,10 +792,10 @@ def stats():
 # ── 用户元数据 ──────────────────────────────────────────────────────────────
 
 def _set_keywords_conn(conn, photo_id, names, clean=True):
-    """替换照片关键词（names 可为字符串列表；自动去空/去重）。"""
+    """替换照片关键词（层级用 | 分隔；自动规范化/去空/去重）。"""
     cleaned, seen = [], set()
     for n in names or []:
-        n = str(n).strip()
+        n = normalize_keyword(n)
         if not n:
             continue
         key = n.lower()
@@ -796,8 +828,13 @@ def photo_set_keywords(photo_id, names):
 
 
 def photo_update_meta(photo_id, rating=None, label=None, flag=None,
-                      keywords=None, keywords_add=None, keywords_remove=None):
-    """更新单张照片的用户元数据；keywords 为整组替换，add/remove 为增量。"""
+                      keywords=None, keywords_add=None, keywords_remove=None,
+                      title=None, caption=None, creator=None,
+                      copyright=None, location=None):
+    """更新单张照片的用户元数据；keywords 为整组替换，add/remove 为增量。
+
+    title/caption/creator/copyright/location: None=不改，字符串=写入（trim/截断）。
+    """
     conn = _connect()
     try:
         with conn:
@@ -811,6 +848,13 @@ def photo_update_meta(photo_id, rating=None, label=None, flag=None,
             if flag is not None:
                 sets.append("flag=?")
                 vals.append(1 if int(flag) > 0 else (-1 if int(flag) < 0 else 0))
+            meta_caps = (("title", 512, title), ("caption", 4096, caption),
+                         ("creator", 256, creator), ("copyright", 512, copyright),
+                         ("location", 256, location))
+            for col, cap, val in meta_caps:
+                if val is not None:
+                    sets.append(f"{col}=?")
+                    vals.append(str(val).strip()[:cap])
             if sets:
                 vals.append(photo_id)
                 conn.execute(f"UPDATE photos SET {', '.join(sets)} WHERE id=?", vals)
@@ -821,11 +865,12 @@ def photo_update_meta(photo_id, rating=None, label=None, flag=None,
                     "SELECT k.name FROM photo_keywords pk JOIN keywords k "
                     "ON k.id=pk.keyword_id WHERE pk.photo_id=?", (photo_id,)).fetchall()
                 cur = [r["name"] for r in row]
-                rem = {str(x).strip().lower() for x in (keywords_remove or [])}
+                rem = {normalize_keyword(x).lower() for x in (keywords_remove or [])
+                       if normalize_keyword(x)}
                 cur = [x for x in cur if x.lower() not in rem]
                 have = {x.lower() for x in cur}
                 for x in keywords_add or []:
-                    x = str(x).strip()
+                    x = normalize_keyword(x)
                     if x and x.lower() not in have:
                         cur.append(x)
                         have.add(x.lower())
@@ -835,13 +880,16 @@ def photo_update_meta(photo_id, rating=None, label=None, flag=None,
     return photo_get(photo_id)
 
 
-def photo_seed_meta(photo_id, rating=None, label=None, keywords=None):
+def photo_seed_meta(photo_id, rating=None, label=None, keywords=None,
+                    title=None, caption=None, creator=None,
+                    copyright=None, location=None):
     """首次入库从 XMP 采纳元数据：只填空值，不覆盖用户已改内容。"""
     conn = _connect()
     try:
         with conn:
-            row = conn.execute("SELECT rating, label, meta_updated_at FROM photos "
-                               "WHERE id=?", (photo_id,)).fetchone()
+            row = conn.execute(
+                "SELECT rating, label, title, caption, creator, copyright, location, "
+                "meta_updated_at FROM photos WHERE id=?", (photo_id,)).fetchone()
             if not row or row["meta_updated_at"]:
                 return
             if rating is not None and not row["rating"]:
@@ -849,6 +897,12 @@ def photo_seed_meta(photo_id, rating=None, label=None, keywords=None):
                              (max(0, min(5, int(rating))), photo_id))
             if label and not row["label"]:
                 conn.execute("UPDATE photos SET label=? WHERE id=?", (label, photo_id))
+            for col, cap, val in (("title", 512, title), ("caption", 4096, caption),
+                                  ("creator", 256, creator), ("copyright", 512, copyright),
+                                  ("location", 256, location)):
+                if val and not row[col]:
+                    conn.execute(f"UPDATE photos SET {col}=? WHERE id=?",
+                                 (str(val).strip()[:cap], photo_id))
             if keywords:
                 have = conn.execute(
                     "SELECT COUNT(*) FROM photo_keywords WHERE photo_id=?",

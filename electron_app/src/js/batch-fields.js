@@ -16,6 +16,7 @@ const BatchFields = {
       id: 'tone', icon: 'ph-sliders', i18n: 'bfGroupTone', descI18n: 'bfGroupToneDesc',
       keys: [
         'exposure', 'contrast', 'saturation', 'warmth', 'shadows', 'highlights',
+        'whites', 'blacks', 'sharpen', 'noise_reduction',
         'sharpness', 'wb_temp', 'wb_tint', 'lut_file', 'log_curve', 'denoise',
         'auto_levels', 'auto_exposure', 'grayscale', 'sepia', 'srgb', 'vibrance',
         'clarity', 'texture', 'dehaze', 'levels', 'curves', 'hsl', 'color_grading',
