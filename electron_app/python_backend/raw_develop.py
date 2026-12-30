@@ -35,7 +35,7 @@ from PIL import Image
 
 from utils import RAW_EXTS, get_user_data_dir
 
-DEV_VERSION = 1          # 开发算法/曲线变了就 bump，旧缓存全部 miss 重算
+DEV_VERSION = 2          # 0.15.0: DCP 相机配置 + float 显示解码
 _PREVIEW_BUCKET_MAX = 2560   # 交互预览桶：半尺寸 demosaic 后最长边
 _CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024    # 开发缓存总量上限（写入时修剪）
 
@@ -89,6 +89,10 @@ def normalize_dev(dev):
             d["exposure"] = max(-3.0, min(3.0, float(dev.get("exposure") or 0.0)))
         except (TypeError, ValueError):
             pass
+        cp = str(dev.get("camera_profile") or "").strip()
+        if cp and cp != "builtin:neutral" and len(cp) <= 64 and all(
+                ch.isalnum() or ch in ":_-" for ch in cp):
+            d["camera_profile"] = cp
     return d
 
 
@@ -211,30 +215,32 @@ _DEV_MEDIAN_GRAY = 0.18
 _DEV_BASELINE_MIN, _DEV_BASELINE_MAX = 0.25, 16.0
 
 
-def develop_float(arr16, gains=None, exposure=0.0):
-    """uint16 线性 → float32 显示线性（WB / 基线曝光 / EV / 软肩部后，0..1）。
-
-    8-bit 与 16-bit 两条输出共用这一段，保证亮度完全一致。"""
-    x = arr16.astype(np.float32) / 65535.0
-    if gains is not None:
-        g = _normalize_gains(gains)
-        if g is not None:
-            x = x * g
-    # 基线曝光：抽样算亮度中位数（确定性、分辨率无关 → 预览/导出一致）
-    lum = x[..., 0] * np.float32(0.2126) + x[..., 1] * np.float32(0.7152) \
-        + x[..., 2] * np.float32(0.0722)
+def _tone_develop(x, exposure=0.0):
+    """线性 float 显示值 → 基线曝光 / EV / 软肩部（0..1）。"""
+    x = np.asarray(x, dtype=np.float32)
+    lum = (x[..., 0] * np.float32(0.2126) + x[..., 1] * np.float32(0.7152)
+           + x[..., 2] * np.float32(0.0722))
     med = float(np.median(lum[::16, ::16]))
     if med > 1e-5:
         g = _DEV_MEDIAN_GRAY / med
         x = x * np.float32(min(max(g, _DEV_BASELINE_MIN), _DEV_BASELINE_MAX))
     if exposure:
         x = x * np.float32(2.0 ** exposure)
-    # 软肩部：knee 以下线性（保 contrast 语义），以上 tanh 压缩，渐近 1.0
     knee = np.float32(0.75)
     over = x > knee
     if over.any():
         x[over] = knee + (1.0 - knee) * np.tanh((x[over] - knee) / (1.0 - knee))
     return np.clip(x, 0.0, 1.0)
+
+
+def develop_float(arr16, gains=None, exposure=0.0):
+    """uint16 线性 → float32 显示线性（WB / 基线曝光 / EV / 软肩部后，0..1）。"""
+    x = arr16.astype(np.float32) / 65535.0
+    if gains is not None:
+        g = _normalize_gains(gains)
+        if g is not None:
+            x = x * g
+    return _tone_develop(x, exposure)
 
 
 def apply_dev_math(arr16, gains=None, exposure=0.0):
@@ -244,6 +250,82 @@ def apply_dev_math(arr16, gains=None, exposure=0.0):
 
 
 # ── 解码 ─────────────────────────────────────────────────────────────────
+
+# ── DCP 相机配置路径（0.15.0） ─────────────────────────────────────────────
+
+def _profile_id(dev):
+    pid = str((dev or {}).get("camera_profile") or "").strip()
+    return pid if pid and pid != "builtin:neutral" else ""
+
+
+def _postprocess_raw_camera(path, dev, half_size, cancel_check=None):
+    """rawpy 输出相机线性 RGB（output_color=raw，不转 sRGB）。"""
+    try:
+        hm = rawpy.HighlightMode[_HIGHLIGHT_ENUM[dev["highlight_mode"]]]
+    except (KeyError, AttributeError):
+        hm = rawpy.HighlightMode.Clip
+    kwargs = dict(
+        half_size=half_size,
+        no_auto_bright=True,
+        output_bps=16,
+        gamma=(1, 1),
+        output_color=rawpy.ColorSpace.raw,
+        highlight_mode=hm,
+    )
+    gains = _wb_gains(path, dev)
+    if gains is not None:
+        kwargs["use_camera_wb"] = False
+        kwargs["use_auto_wb"] = False
+    elif dev["wb_mode"] == "auto":
+        kwargs["use_camera_wb"] = False
+        kwargs["use_auto_wb"] = True
+    else:
+        kwargs["use_camera_wb"] = True
+    with rawpy.imread(path) as raw:
+        rgb = raw.postprocess(**kwargs)
+    if cancel_check is not None and cancel_check():
+        raise RuntimeError("cancelled")
+    arr = np.asarray(rgb)
+    if arr.ndim != 3 or arr.shape[2] < 3:
+        raise RuntimeError(f"unexpected raw camera shape {arr.shape}")
+    return arr, gains
+
+
+def _develop_with_dcp(path, dev, half_size=False, cancel_check=None):
+    """DCP 路径 → (float32 sRGB 编码显示数组, meta) 或 (None, err)。
+
+    顺序：相机线性 RGB → WB 乘子 → DCP 矩阵（→线性 sRGB）→ 基线曝光/EV/
+    软肩部 → ProfileToneCurve（可选）→ sRGB gamma 编码。"""
+    try:
+        import camera_profiles as cp
+        profile = cp.resolve_profile(_profile_id(dev))
+        if profile is None:
+            return None, "profile not found"
+        arr, gains = _postprocess_raw_camera(path, dev, half_size, cancel_check)
+        x = arr.astype(np.float32) / 65535.0
+        if gains is not None:
+            g = _normalize_gains(gains)
+            if g is not None:
+                x = x * g[None, None, :].astype(np.float32)
+        lin = cp.matrix_to_linear_srgb(x, profile)
+        lin = np.clip(lin, 0.0, None)
+        x = _tone_develop(lin, dev["exposure"])
+        if profile.get("tone_curve"):
+            x = cp.apply_tone_curve(x, profile)
+        disp = _gamma_encode(np.clip(x, 0.0, 1.0))
+        ori = _raw_orientation(path)
+        disp = _orient_array(disp, ori).astype(np.float32)
+        h, w = disp.shape[:2]
+        meta = {"width": w, "height": h, "raw": True, "profile": True,
+                "orientation": int(ori or 1), "cache": "miss"}
+        return np.ascontiguousarray(disp), meta
+    except RuntimeError as e:
+        if str(e) == "cancelled":
+            return None, "cancelled"
+        return None, str(e)
+    except Exception as e:
+        return None, f"{type(e).__name__}: {e}"
+
 
 def _postprocess(path, dev, half_size, cancel_check=None):
     """LibRaw postprocess → uint16 线性数组。白平衡按 wb_mode 分派。"""
@@ -356,8 +438,20 @@ def develop_raw(path, dev=None, max_side=None, cancel_check=None):
         return None, "cancelled"
     try:
         half = bucket == "pv"
-        arr, gains = _postprocess(path, dev, half_size=half, cancel_check=cancel_check)
-        arr8 = apply_dev_math(arr, gains=gains, exposure=dev["exposure"])
+        if _profile_id(dev):
+            disp_f, perr = _develop_with_dcp(path, dev, half_size=half,
+                                             cancel_check=cancel_check)
+            if disp_f is None:
+                _log(f"develop_raw: DCP profile failed ({perr}), fallback neutral", "warn")
+                arr, gains = _postprocess(path, dev, half_size=half, cancel_check=cancel_check)
+                arr8 = apply_dev_math(arr, gains=gains, exposure=dev["exposure"])
+                arr8 = _orient_array(arr8, info[2])
+            else:
+                arr8 = np.clip(np.rint(disp_f * 255.0), 0, 255).astype(np.uint8)
+        else:
+            arr, gains = _postprocess(path, dev, half_size=half, cancel_check=cancel_check)
+            arr8 = apply_dev_math(arr, gains=gains, exposure=dev["exposure"])
+            arr8 = _orient_array(arr8, info[2])
     except RuntimeError as e:
         if str(e) == "cancelled":
             return None, "cancelled"
@@ -365,9 +459,6 @@ def develop_raw(path, dev=None, max_side=None, cancel_check=None):
     except Exception as e:
         return None, f"{type(e).__name__}: {e}"
 
-    # EXIF orientation：LibRaw 不转正，按内嵌预览的 Orientation tag 用 numpy
-    # 转正（单一事实源；映射表由 test_raw_develop 对着 PIL transpose 校验）
-    arr8 = _orient_array(arr8, info[2])
     img = Image.fromarray(arr8, "RGB")
 
     if max_side:
@@ -511,16 +602,56 @@ def load_linear(path, cancel_check=None):
         return None, f"{type(e).__name__}: {e}"
 
 
-def develop_raw_16bit(path, dev=None, cancel_check=None):
-    """RAW → 开发（无 max_side）→ (8bit PIL 显示视图, uint16 数组)。
+def develop_raw_float(path, dev=None, cancel_check=None):
+    """RAW → 开发（float32 sRGB 编码显示值 0..1）。0.15.0 16-bit 管线入口。"""
+    if not _RAWPY_AVAILABLE:
+        return None, "rawpy not available"
+    if not is_raw(path):
+        return None, "not a raw file"
+    dev = normalize_dev(dev)
+    try:
+        if _profile_id(dev):
+            disp_f, perr = _develop_with_dcp(path, dev, half_size=False,
+                                             cancel_check=cancel_check)
+            if disp_f is not None:
+                h, w = disp_f.shape[:2]
+                return disp_f, {"width": w, "height": h, "raw": True,
+                                "orientation": 1, "profile": True}
+            _log(f"develop_raw_float: DCP profile failed ({perr}), fallback neutral", "warn")
+        arr, gains = _postprocess(path, dev, half_size=False,
+                                  cancel_check=cancel_check)
+        x = develop_float(arr, gains=gains, exposure=dev["exposure"])
+        disp = _gamma_encode(x)
+        ori = _raw_orientation(path)
+        arr_f = _orient_array(disp, ori).astype(np.float32)
+        h, w = arr_f.shape[:2]
+        return np.ascontiguousarray(arr_f), {
+            "width": w, "height": h, "raw": True,
+            "orientation": int(ori or 1),
+        }
+    except RuntimeError as e:
+        if str(e) == "cancelled":
+            return None, "cancelled"
+        return None, str(e)
+    except Exception as e:
+        return None, f"{type(e).__name__}: {e}"
 
-    uint16 是 sRGB 显示编码后的 16-bit 精度数据（TIFF RGB 规范即显示编码）：
-    同样的 WB/基线/EV/软肩部，只是不做 8-bit 量化——高光过渡和暗部梯度保留
-    完整位深，后续进 LR/PS 继续精修不损画质。"""
+
+def develop_raw_16bit(path, dev=None, cancel_check=None):
+    """RAW → 开发（无 max_side）→ (8bit PIL 显示视图, uint16 数组)。"""
     if not _RAWPY_AVAILABLE:
         return None, None, "rawpy not available"
     dev = normalize_dev(dev)
     try:
+        if _profile_id(dev):
+            disp_f, perr = _develop_with_dcp(path, dev, half_size=False,
+                                             cancel_check=cancel_check)
+            if disp_f is not None:
+                arr16 = np.clip(np.rint(disp_f * 65535.0), 0, 65535).astype(np.uint16)
+                img8 = Image.fromarray(
+                    np.clip(np.rint(disp_f * 255.0), 0, 255).astype(np.uint8), "RGB")
+                return img8, arr16, None
+            _log(f"develop_raw_16bit: DCP profile failed ({perr}), fallback neutral", "warn")
         arr, gains = _postprocess(path, dev, half_size=False, cancel_check=cancel_check)
     except Exception as e:
         return None, None, f"{type(e).__name__}: {e}"

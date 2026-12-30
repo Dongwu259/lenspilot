@@ -8,7 +8,7 @@
     - 模板命名 {date}/{camera}/{seq:N}/非法字符净化/保留名/冲突 _1
     - 输出锐化前后像素差异
     - PSD（扁平 8-bit，可被 Pillow 打开）/HEIC/AVIF（pillow_heif）
-    - TIFF16 非 RAW 回退 notes
+    - TIFF16 任意编辑走 16-bit float 管线（0.15.0 起不再回退；旧断言已更新）
 运行：python smoke_test/test_0_14_export.py
 """
 import os
@@ -183,14 +183,13 @@ def test_formats_and_rename():
     c = np.asarray(Image.open(rc["files"][0]).convert("RGB"), dtype=np.float32)
     assert float(np.abs(a - c).mean()) > float(np.abs(a - b).mean()), "matte (1.25x) stronger than screen"
 
-    # TIFF16 非 RAW → notes 提示回退 8-bit
+    # TIFF16 任意照片/任意编辑（0.15.0 float 管线；不再回退 8-bit）
+    import tifffile
     dt = os.path.join(tmp, "t16")
     rt = _export([jpg], dt, format="TIFF16")
-    assert rt["exported"] == 1 and rt["notes"], rt
-    assert any("8-bit TIFF" in n for n in rt["notes"]), rt["notes"]
-    imt = Image.open(rt["files"][0])
-    imt.load()
-    assert imt.size == (480, 320)
+    assert rt["exported"] == 1 and not rt["notes"], rt
+    arr16 = tifffile.imread(rt["files"][0])
+    assert arr16.dtype == np.uint16 and arr16.shape == (320, 480, 3), (arr16.dtype, arr16.shape)
 
     # 长边缩放 + 输出锐化后尺寸正确
     dr = os.path.join(tmp, "resize")
@@ -200,7 +199,7 @@ def test_formats_and_rename():
     # 不存在的文件 → failed=1 不阻断其他
     rfail = _export([os.path.join(tmp, "missing.jpg"), jpg], os.path.join(tmp, "mixed"))
     assert rfail["exported"] == 1 and rfail["failed"] == 1, rfail
-    ok("导出 模板/净化/冲突/PSD/HEIC/AVIF/输出锐化/TIFF16 notes/缩放/错误隔离")
+    ok("导出 模板/净化/冲突/PSD/HEIC/AVIF/输出锐化/TIFF16/缩放/错误隔离")
 
 
 def main():

@@ -170,9 +170,9 @@ const PhotoEdit = {
       vibrance: 0, wb_tint: 0, clarity: 0, texture: 0, dehaze: 0,
       levels: null, curves: null, hsl: null, color_grading: null, color_wheels: null,
       calibration: null,
-      masks: null, spots: null, redeye: null, optics: null,
+      masks: null, spots: null, redeye: null, optics: null, optics_profile: null,
       vignette: null, grain: null, rotate_deg: 0,
-      perspective: null,
+      perspective: null, defringe: null,
       develop: null,
     };
   },
@@ -753,10 +753,16 @@ const PhotoEdit = {
     $('pe-vc-save').addEventListener('click', () => this._vcSaveCurrent());
     // ── DNG 内嵌镜头档案 (P6-4) ──
     $('pe-optics-dng').addEventListener('click', () => this._importDngProfile());
+    // ── 0.15.0 相机 DCP / 镜头档案 ──
+    $('pe-lens-match')?.addEventListener('click', () => this._matchLensProfile());
+    $('pe-lens-clear')?.addEventListener('click', () => this._clearLensProfile());
+    $('pe-lens-import')?.addEventListener('click', () => this._importLensProfile());
+    $('pe-dev-profile')?.addEventListener('change', () => this._schedulePreview());
+    $('pe-dev-profile-import')?.addEventListener('click', () => this._importCameraProfile());
 
     // ── 镜头校正 (P4-3) ──
     ['optics-distortion', 'optics-ca', 'optics-ca-b', 'optics-vig',
-     'optics-vig-mid'].forEach(name => {
+     'optics-vig-mid', 'defringe-purple', 'defringe-green'].forEach(name => {
       $(`pe-${name}`).addEventListener('input', () => {
         $(`pe-${name}-val`).textContent = $(`pe-${name}`).value;
         this._schedulePreview();
@@ -1877,6 +1883,7 @@ const PhotoEdit = {
     const grp = document.getElementById('pe-raw-group');
     if (grp) grp.hidden = !this._isRaw;
     // RAW：色温滑杆初值 = AsShot 色温（LR 的 Temp 滑杆语义），并始终显示 K
+    if (this._isRaw) this._loadCameraProfiles();
     if (this._isRaw && !was) {
       this._asShotK = (info && info.asShotKelvin) || 5600;
       const wt = document.getElementById('pe-wb-temp');
@@ -1919,7 +1926,7 @@ const PhotoEdit = {
     if (name.startsWith('cal-')) return String(v);
     if (name === 'straighten') return (v / 10).toFixed(1) + '°';
     if (name === 'sharpen-radius') return (v / 10).toFixed(1);
-    if (name.startsWith('sharpen-') || name.startsWith('nr-')) return String(v);
+    if (name.startsWith('sharpen-') || name.startsWith('nr-') || name.startsWith('defringe-')) return String(v);
     if (name === 'exposure') return (v / 10).toFixed(1);
     return (v / 10).toFixed(1);
   },
@@ -2002,6 +2009,12 @@ const PhotoEdit = {
     e.optics = (od || ocr || ocb || ov || ovi)
       ? { distortion: od, ca_r: ocr, ca_b: ocb, vig: ov, vig_mid: ovi }
       : null;
+    e.optics_profile = this._opticsProfile ? JSON.parse(JSON.stringify(this._opticsProfile)) : null;
+    {
+      const dfp = parseInt((document.getElementById('pe-defringe-purple') || {}).value, 10) || 0;
+      const dfg = parseInt((document.getElementById('pe-defringe-green') || {}).value, 10) || 0;
+      e.defringe = (dfp || dfg) ? { purple: dfp, green: dfg } : null;
+    }
     const vig = g('pe-vignette') / 10;
     e.vignette = vig ? [vig, 0.5, 0.5] : null;
     const gr = g('pe-grain') / 10;
@@ -2022,6 +2035,9 @@ const PhotoEdit = {
       const wbMode = (document.getElementById('pe-dev-wb') || {}).value || 'camera';
       const hl = (document.getElementById('pe-dev-hl') || {}).value || 'clip';
       const expo = e.exposure || 0;
+      const profSel = document.getElementById('pe-dev-profile');
+      const camProf = (profSel && profSel.value && profSel.value !== 'builtin:neutral')
+        ? profSel.value : '';
       const dev = {
         wb_mode: wbMode,
         wb_temp: wbMode === 'manual' ? (e.wb_temp || 0) : 0,
@@ -2029,8 +2045,9 @@ const PhotoEdit = {
         highlight_mode: hl,
         exposure: expo,
       };
+      if (camProf) dev.camera_profile = camProf;
       const hasDev = wbMode !== 'camera' || hl !== 'clip' || Math.abs(expo) > 0.001
-        || (wbMode === 'manual' && (dev.wb_temp || dev.wb_tint));
+        || (wbMode === 'manual' && (dev.wb_temp || dev.wb_tint)) || !!camProf;
       if (hasDev) e.develop = dev;
       // 顶层键一律清零——单一事实源在 develop，防止开发段关闭后旧值突然生效
       e.exposure = 0;
@@ -2047,6 +2064,17 @@ const PhotoEdit = {
     if (edits && typeof edits === 'object' &&
         ('color_wheels' in edits || 'color_grading' in edits)) {
       this._applyColorStateFromEdits(edits);
+    }
+    this._opticsProfile = (edits && edits.optics_profile && typeof edits.optics_profile === 'object')
+      ? JSON.parse(JSON.stringify(edits.optics_profile)) : null;
+    this._renderLensProfileUi();
+    {
+      const ps = document.getElementById('pe-dev-profile');
+      if (ps) {
+        const dv = (edits && edits.develop && edits.develop.camera_profile) || 'builtin:neutral';
+        if ([...ps.options].some(o => o.value === dv)) ps.value = dv;
+        else ps.value = 'builtin:neutral';
+      }
     }
     // ── 0.14.0 细节滑杆预填：新对象优先；旧 sidecar 的 sharpness/denoise 种子迁移 ──
     const _setRange = (id, val) => {
@@ -2101,6 +2129,11 @@ const PhotoEdit = {
       // ── RAW 开发段：两个 select + 联动滑杆（手动色温/色调/曝光值住在 develop 里） ──
       if (k === 'develop') {
         const d = (v && typeof v === 'object') ? v : {};
+        const ps = document.getElementById('pe-dev-profile');
+        if (ps) {
+          const dv = d.camera_profile || 'builtin:neutral';
+          if ([...ps.options].some(o => o.value === dv)) ps.value = dv;
+        }
         const wb = document.getElementById('pe-dev-wb');
         if (wb) wb.value = d.wb_mode || 'camera';
         const hl = document.getElementById('pe-dev-hl');
@@ -2190,6 +2223,17 @@ const PhotoEdit = {
           if (!el) return;
           el.value = Math.max(-100, Math.min(100, Math.round(c[kk.replace(/-/g, '_')] || 0)));
           const l = document.getElementById(`pe-cal-${kk}-val`);
+          if (l) l.textContent = el.value;
+        });
+        return;
+      }
+      if (k === 'defringe') {
+        const d = (v && typeof v === 'object') ? v : {};
+        [['pe-defringe-purple', d.purple || 0], ['pe-defringe-green', d.green || 0]].forEach(([id, val]) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          el.value = Math.max(0, Math.min(100, Math.round(Number(val) || 0)));
+          const l = document.getElementById(id + '-val');
           if (l) l.textContent = el.value;
         });
         return;
@@ -3463,6 +3507,12 @@ const PhotoEdit = {
     out.optics = (od || ocr || ocb || ov || ovi)
       ? { distortion: od, ca_r: ocr, ca_b: ocb, vig: ov, vig_mid: ovi }
       : null;
+    out.optics_profile = this._opticsProfile ? JSON.parse(JSON.stringify(this._opticsProfile)) : null;
+    {
+      const dfp = parseInt((document.getElementById('pe-defringe-purple') || {}).value, 10) || 0;
+      const dfg = parseInt((document.getElementById('pe-defringe-green') || {}).value, 10) || 0;
+      out.defringe = (dfp || dfg) ? { purple: dfp, green: dfg } : null;
+    }
     if (this._isRaw) {
       const wbMode = (document.getElementById('pe-dev-wb') || {}).value || 'camera';
       const hl = (document.getElementById('pe-dev-hl') || {}).value || 'clip';
@@ -3471,8 +3521,11 @@ const PhotoEdit = {
       const tint = wbMode === 'manual' ? num('pe-wb-tint') : 0;
       const dev = { wb_mode: wbMode, wb_temp: temp, wb_tint: tint,
         highlight_mode: hl, exposure: expo };
+      const psel = document.getElementById('pe-dev-profile');
+      const cpv = (psel && psel.value && psel.value !== 'builtin:neutral') ? psel.value : '';
+      if (cpv) dev.camera_profile = cpv;
       const has = wbMode !== 'camera' || hl !== 'clip' || Math.abs(expo) > 0.001
-        || temp || tint;
+        || temp || tint || !!cpv;
       out.develop = has ? dev : null;
     }
     return out;
@@ -6324,6 +6377,88 @@ const PhotoEdit = {
       this._updatePreview();
       App.toast(t('peVcApplied', { name: r.name || c.name || '' }), 'success');
     } catch (e) { App.toast(t('peVcFail') + e.message, 'error'); }
+  },
+
+  // ── 0.15.0 相机 DCP / 镜头档案 ──
+
+  async _loadCameraProfiles() {
+    const sel = document.getElementById('pe-dev-profile');
+    if (!sel) return;
+    try {
+      const r = await window.api.sendCommand('list_camera_profiles', {});
+      const profiles = (r && r.profiles) || [];
+      const cur = sel.value || 'builtin:neutral';
+      const esc = (x) => String(x == null ? '' : x).replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      }[c]));
+      sel.innerHTML = profiles.map(p => {
+        const nm = p.builtin ? t('peDevProfileDefault') : (p.name || p.id);
+        return `<option value="${esc(p.id)}">${esc(nm)}</option>`;
+      }).join('');
+      const want = (this._edits && this._edits.develop && this._edits.develop.camera_profile) || cur;
+      if ([...sel.options].some(o => o.value === want)) sel.value = want;
+      else sel.value = 'builtin:neutral';
+    } catch (_) { /* keep current */ }
+  },
+
+  async _importCameraProfile() {
+    try {
+      const files = await window.api.selectFiles([{ name: 'DCP', extensions: ['dcp'] }]);
+      if (!files || !files.length) return;
+      const r = await window.api.sendCommand('import_camera_profile', { path: files[0] });
+      if (!r || r.error) { App.toast(t('peDevProfileFail') + ((r && r.error) || ''), 'error'); return; }
+      await this._loadCameraProfiles();
+      const sel = document.getElementById('pe-dev-profile');
+      if (sel && r.id) sel.value = r.id;
+      if (!this._edits) this._edits = {};
+      if (!this._edits.develop) this._edits.develop = {};
+      this._edits.develop.camera_profile = r.id;
+      this._schedulePreview();
+      App.toast(t('peDevProfileOk', { name: (r.meta && r.meta.name) || r.id }), 'success');
+    } catch (e) { App.toast(t('peDevProfileFail') + (e.message || ''), 'error'); }
+  },
+
+  _renderLensProfileUi() {
+    const el = document.getElementById('pe-lens-profile-name');
+    const clr = document.getElementById('pe-lens-clear');
+    const p = this._opticsProfile;
+    if (el) el.textContent = (p && p.name) ? p.name : '';
+    if (clr) clr.classList.toggle('hidden', !p);
+  },
+
+  async _matchLensProfile() {
+    if (!this._path) return;
+    try {
+      const r = await window.api.sendCommand('match_lens_profile', { path: this._path });
+      if (!r || r.error) { App.toast(t('peLensMatchFail') + ((r && r.error) || ''), 'error'); return; }
+      if (!r.found) {
+        App.toast(t('peLensMatchNone') + ((r && r.reason) ? ' · ' + r.reason : ''), 'warning');
+        return;
+      }
+      this._opticsProfile = JSON.parse(JSON.stringify(r.profile));
+      this._renderLensProfileUi();
+      this._schedulePreview();
+      const src = r.embedded ? t('peLensSourceDng') : ((r.profile && r.profile.source) || '');
+      App.toast(t('peLensMatchOk', { name: (r.profile && r.profile.name) || '', src }) +
+        (r.score != null ? ` (${r.score})` : ''), 'success');
+    } catch (e) { App.toast(t('peLensMatchFail') + (e.message || ''), 'error'); }
+  },
+
+  _clearLensProfile() {
+    this._opticsProfile = null;
+    this._renderLensProfileUi();
+    this._schedulePreview();
+  },
+
+  async _importLensProfile() {
+    try {
+      const files = await window.api.selectFiles([{ name: 'Lens Profile', extensions: ['json', 'lcp', 'xml'] }]);
+      if (!files || !files.length) return;
+      const r = await window.api.sendCommand('import_lens_profile', { path: files[0] });
+      if (!r || r.error) { App.toast(t('peLensImportFail') + ((r && r.error) || ''), 'error'); return; }
+      App.toast(t('peLensImportOk', { n: r.imported || 0, skip: r.skipped || 0 }), 'success');
+      if (r.imported) this._matchLensProfile();
+    } catch (e) { App.toast(t('peLensImportFail') + (e.message || ''), 'error'); }
   },
 
   // ── DNG 内嵌镜头档案（P6-4）──

@@ -17,6 +17,7 @@ import types
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BACKEND = os.path.join(ROOT, "electron_app", "python_backend")
 sys.path.insert(0, BACKEND)
+os.environ.setdefault("APS_USER_DATA", tempfile.mkdtemp(prefix="lenspilot_grade_"))
 
 # stub service(photo_editor 只需 send_event/send_log/register_handler)
 svc = types.ModuleType("service")

@@ -18,6 +18,7 @@ MAX_USER_PRESETS = 30
 MAX_NAME_LEN = 40
 _FORMATS = {"JPEG", "PNG", "WEBP", "TIFF", "TIFF16", "PSD", "HEIC", "AVIF"}
 _MEDIA = {"screen", "matte", "glossy"}
+_COLOR_SPACES = {"srgb", "original", "display_p3", "adobe_rgb", "prophoto"}
 
 BUILTIN_PRESETS = [
     {
@@ -74,11 +75,23 @@ def _sanitize_settings(s):
     fmt = str(s.get("format") or "JPEG").upper()
     if fmt not in _FORMATS:
         raise ValueError(f"不支持的导出格式: {fmt}")
+    cs = str(s.get("color_space") or "srgb").lower()
+    if cs not in _COLOR_SPACES:
+        cs = "srgb"
+    try:
+        bd = 16 if int(s.get("bit_depth") or 8) == 16 else 8
+    except (TypeError, ValueError):
+        bd = 8
+    if fmt == "TIFF16":
+        bd = 16
+    elif fmt not in ("TIFF", "PSD"):
+        bd = 8
     out = {
         "format": fmt,
         "quality": _clamp_int(s.get("quality"), 1, 100, 90),
         "max_long_edge": _clamp_int(s.get("max_long_edge"), 0, 20000, 0),
-        "color_space": "original" if str(s.get("color_space") or "").lower() == "original" else "srgb",
+        "color_space": cs,
+        "bit_depth": bd,
         "watermark": None,
         "rename_template": str(s.get("rename_template") or "")[:160],
         "start_seq": _clamp_int(s.get("start_seq"), 1, 999999, 1),

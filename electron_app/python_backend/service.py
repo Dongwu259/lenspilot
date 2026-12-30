@@ -458,6 +458,7 @@ def handle_clear_user_data(params):
     for fn in ['app_config.json', 'agent_usage.json', 'backend_pref.json', 'scores.db',
                'scores.db-wal', 'scores.db-shm',
                'catalog.db', 'catalog.db-wal', 'catalog.db-shm',
+               'project.lpcat', 'project.lpcat-wal', 'project.lpcat-shm', 'project.lpcat-journal',
                'feedback_queue.db', 'feedback_queue.db-wal', 'feedback_queue.db-shm']:
         p = os.path.join(data_dir, fn)
         if os.path.exists(p):
@@ -482,6 +483,11 @@ def handle_clear_user_data(params):
     try:
         import catalog_db
         catalog_db._init()
+    except Exception:
+        pass
+    try:
+        import project_store
+        project_store._ready.discard(project_store.project_path())
     except Exception:
         pass
 
@@ -675,6 +681,30 @@ if __name__ == "__main__":
         register_export_preset_handlers()
     except Exception as e:
         send_log(f"Warning: export_presets not loaded: {e}\n{traceback.format_exc()}", "error")
+
+    try:
+        from camera_profiles import register_handlers as register_camera_profile_handlers
+        register_camera_profile_handlers()
+    except Exception as e:
+        send_log(f"Warning: camera_profiles not loaded: {e}", "error")
+
+    try:
+        from lens_profiles import register_handlers as register_lens_profile_handlers
+        register_lens_profile_handlers()
+    except Exception as e:
+        send_log(f"Warning: lens_profiles not loaded: {e}", "error")
+
+    try:
+        from project_store import register_handlers as register_project_store_handlers
+        register_project_store_handlers()
+    except Exception as e:
+        send_log(f"Warning: project_store not loaded: {e}", "error")
+
+    try:
+        from annotation_dataset import register_handlers as register_annotation_dataset_handlers
+        register_annotation_dataset_handlers()
+    except Exception as e:
+        send_log(f"Warning: annotation_dataset not loaded: {e}", "error")
 
     try:
         from feedback_uploader import register_handlers as register_feedback_handlers

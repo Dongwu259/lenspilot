@@ -509,6 +509,9 @@ const ALLOWED_COMMANDS = new Set([
   'list_editor_presets', 'save_editor_preset', 'delete_editor_preset',
   'import_xmp_presets', 'export_xmp_preset',
   'list_export_presets', 'save_export_preset', 'delete_export_preset',  // 0.14.0 导出预设
+  'list_camera_profiles', 'import_camera_profile', 'delete_camera_profile',  // 0.15.0 DCP 相机配置
+  'list_lens_profiles', 'import_lens_profile', 'delete_lens_profile', 'match_lens_profile',  // 0.15.0 镜头档案
+  'project_status', 'project_sync', 'export_annotation_dataset',  // 0.15.0 中央项目库/标记数据集（后端能力，无 WebUI）
 
   // ── DAM Catalog (0.10.0) ──
   'catalog_add_root', 'catalog_rescan_root', 'catalog_cancel_import',

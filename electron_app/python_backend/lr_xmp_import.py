@@ -273,6 +273,15 @@ def import_crs(crs):
             persp["scale"] = round(max(0.5, min(2.0, ps / 100.0)), 3)
         put("perspective", persp, "Perspective*")
 
+    # 去边（0.15.0）
+    dfp = f("DefringePurpleAmount")
+    dfg = f("DefringeGreenAmount")
+    if (dfp is not None and abs(dfp) > 1e-4) or (dfg is not None and abs(dfg) > 1e-4):
+        put("defringe", {
+            "purple": int(round(max(0.0, min(100.0, dfp or 0.0)))),
+            "green": int(round(max(0.0, min(100.0, dfg or 0.0)))),
+        }, "Defringe*")
+
     # unmatched = 未能消费的键（已知无对应项如 Whites2012 / 参数曲线也如实列出）
     used = {"Exposure2012", "Contrast2012", "Highlights2012", "Shadows2012",
             "Whites2012", "Blacks2012",
@@ -285,6 +294,7 @@ def import_crs(crs):
             "ShadowTint", "RedHue", "RedSaturation",
             "GreenHue", "GreenSaturation", "BlueHue", "BlueSaturation",
             "PerspectiveVertical", "PerspectiveHorizontal", "PerspectiveScale",
+            "DefringePurpleAmount", "DefringeGreenAmount",
             # 预设元数据（不是可映射的调整项）
             "Name", "PresetType", "ProcessVersion", "Version", "WhiteBalance",
             "HasSettings", "UUID", "CreatorTool", "Cluster", "Copyright",
@@ -523,6 +533,19 @@ def edits_to_crs(edits, image_size=None):
             if abs(cv) > 1e-4:
                 attrs[ck] = _fmt(max(-100.0, min(100.0, cv)))
 
+    # 去边（0.15.0）
+    df = e.get("defringe")
+    if isinstance(df, dict):
+        try:
+            pv = float(df.get("purple") or 0.0)
+            gv = float(df.get("green") or 0.0)
+        except (TypeError, ValueError):
+            pv = gv = 0.0
+        if pv > 0.01:
+            attrs["DefringePurpleAmount"] = _fmt(max(0.0, min(100.0, pv)))
+        if gv > 0.01:
+            attrs["DefringeGreenAmount"] = _fmt(max(0.0, min(100.0, gv)))
+
     # 四色轮 → ColorGrade*（offset 无 LR 对应，记 unsupported）
     cw = e.get("color_wheels")
     if isinstance(cw, dict) and not isinstance(e.get("color_grading"), dict):
@@ -587,7 +610,7 @@ def edits_to_crs(edits, image_size=None):
         attrs["CropAngle"] = _fmt(max(-45.0, min(45.0, rot)))
 
     for k in ("lut_file", "log_curve", "wb_reference", "auto_tone", "masks",
-              "spots", "redeye", "optics", "auto_levels",
+              "spots", "redeye", "optics", "optics_profile", "auto_levels",
               "auto_exposure", "auto_straighten", "sepia", "srgb",
               "rotation", "flip_h", "flip_v"):
         v = e.get(k)

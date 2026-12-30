@@ -55,6 +55,7 @@ const BatchExport = {
     $('pex-cancel').addEventListener('click', () => this.close());
     $('pex-start').addEventListener('click', () => this.start());
     $('pex-format').addEventListener('change', () => this._syncFormatUI());
+    $('pex-bit-depth')?.addEventListener('change', () => this._syncFormatUI());
     $('pex-quality').addEventListener('input', () => {
       $('pex-quality-val').textContent = $('pex-quality').value;
     });
@@ -143,13 +144,24 @@ const BatchExport = {
       $('pex-out-sharpen-amount').value = String(pct);
       $('pex-out-sharpen-amount-val').textContent = pct + '%';
     }
+    if (p.bexBitDepth === 16 && $('pex-bit-depth')) $('pex-bit-depth').value = '16';
+    if (p.bexColorSpace && $('pex-color') && [...$('pex-color').options].some(o => o.value === p.bexColorSpace)) {
+      $('pex-color').value = p.bexColorSpace;
+    }
   },
 
   _syncFormatUI() {
     const $ = id => document.getElementById(id);
-    const lossy = ['JPEG', 'WEBP', 'HEIC', 'AVIF'].includes($('pex-format').value);
+    const fmt = $('pex-format').value;
+    const lossy = ['JPEG', 'WEBP', 'HEIC', 'AVIF'].includes(fmt);
     $('pex-quality-row').style.display = lossy ? '' : 'none';
     $('pex-size-custom').classList.toggle('hidden', $('pex-size').value !== 'custom');
+    const bdRow = $('pex-bit-depth-row');
+    if (bdRow) {
+      const show = (fmt === 'TIFF' || fmt === 'PSD');
+      bdRow.style.display = show ? '' : 'none';
+      if (fmt === 'TIFF16' && $('pex-bit-depth')) $('pex-bit-depth').value = '16';
+    }
   },
 
   async _refreshPresets() {
@@ -199,8 +211,13 @@ const BatchExport = {
     }
     const sharpMode = $('pex-out-sharpen').value || '';
     const sharpAmt = (parseInt($('pex-out-sharpen-amount').value, 10) || 0) / 100;
+    const fmt = $('pex-format').value;
+    let bitDepth = 8;
+    if (fmt === 'TIFF16') bitDepth = 16;
+    else if ((fmt === 'TIFF' || fmt === 'PSD') && $('pex-bit-depth') && $('pex-bit-depth').value === '16') bitDepth = 16;
     return {
-      format: $('pex-format').value,
+      format: fmt,
+      bit_depth: bitDepth,
       quality: parseInt($('pex-quality').value, 10) || 90,
       max_long_edge: maxEdge,
       color_space: $('pex-color').value,
@@ -215,6 +232,8 @@ const BatchExport = {
     if (!s || typeof s !== 'object') return;
     const $ = id => document.getElementById(id);
     if (s.format && [...$('pex-format').options].some(o => o.value === s.format)) $('pex-format').value = s.format;
+    const bd = (s.bit_depth === 16 || s.format === 'TIFF16') ? '16' : '8';
+    if ($('pex-bit-depth')) $('pex-bit-depth').value = bd;
     if (s.quality) { $('pex-quality').value = String(s.quality); $('pex-quality-val').textContent = String(s.quality); }
     const edge = Number(s.max_long_edge) || 0;
     if ([0, 1024, 2048, 2560, 3840].includes(edge)) {
@@ -223,7 +242,7 @@ const BatchExport = {
       $('pex-size').value = 'custom';
       $('pex-size-custom').value = String(edge);
     } else { $('pex-size').value = '0'; }
-    if (s.color_space) $('pex-color').value = s.color_space;
+    if (s.color_space && [...$('pex-color').options].some(o => o.value === s.color_space)) $('pex-color').value = s.color_space;
     const wm = s.watermark;
     if (wm && wm.type === 'image' && wm.path) {
       $('pex-wm').value = 'image';
@@ -385,6 +404,7 @@ const BatchExport = {
       paths: this.paths.slice(),
       dest_dir: dest,
       format: ui.format,
+      bit_depth: ui.bit_depth,
       quality: ui.quality,
       max_long_edge: ui.max_long_edge,
       color_space: ui.color_space,
@@ -399,6 +419,8 @@ const BatchExport = {
         bexRename: ui.rename_template,
         bexOutSharpen: ui.output_sharpen ? ui.output_sharpen.media : '',
         bexOutSharpenAmt: ui.output_sharpen ? ui.output_sharpen.amount : 0.75,
+        bexBitDepth: ui.bit_depth,
+        bexColorSpace: ui.color_space,
         bexPresetId: this._presetId,
       });
     } catch (_) { /* ignore */ }

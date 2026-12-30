@@ -334,6 +334,11 @@ def handle_reset_edits(params):
         ep = _edit_path(path)
         if os.path.exists(ep):
             os.remove(ep)
+        try:
+            import project_store
+            project_store.delete_edits(path)
+        except Exception:
+            pass
         _journal("reset", path)
         # Clean up edited thumbnails
         tp = _thumb_path(path)
@@ -362,7 +367,7 @@ _BATCH_FIELD_GROUPS = {
         "rotation", "flip_h", "flip_v", "crop", "rotate_deg",
         "auto_straighten", "perspective",
     },
-    "lens": {"optics", "calibration"},
+    "lens": {"optics", "optics_profile", "defringe", "calibration"},
     "masks": {"masks"},
     "spots": {"spots", "redeye"},
 }
@@ -1340,7 +1345,8 @@ def _export_unique_path(dest_dir, stem, ext):
                         "description": "JPEG/PNG/WEBP/TIFF/TIFF16/PSD/HEIC/AVIF，默认 JPEG"},
              "quality": {"type": "integer", "description": "1-100，默认 90"},
              "max_long_edge": {"type": "integer", "description": "长边封顶，0=原图"},
-             "color_space": {"type": "string", "description": "srgb/original"},
+             "color_space": {"type": "string", "description": "srgb/display_p3/adobe_rgb/prophoto/original"},
+             "bit_depth": {"type": "integer", "description": "8/16（16-bit 支持 TIFF/PSD；TIFF16 固定 16）"},
              "watermark": {"type": "object",
                            "description": "{type:'text'|'image', text, path, position, opacity, scale} 或 null"},
              "rename_template": {"type": "string",
@@ -1375,7 +1381,9 @@ def handle_batch_export_edited(params):
         max_edge = max(0, int(params.get("max_long_edge") or 0))
     except (TypeError, ValueError):
         max_edge = 0
-    color_space = params.get("color_space") or "srgb"
+    color_space = str(params.get("color_space") or "srgb").lower()
+    if color_space not in ("srgb", "original", "display_p3", "adobe_rgb", "prophoto"):
+        return {"error": f"Unsupported color space: {color_space}"}
     wm = params.get("watermark") or None
     rename_template = str(params.get("rename_template") or "").strip()
     try:
@@ -1384,6 +1392,12 @@ def handle_batch_export_edited(params):
         start_seq = 1
     osh = params.get("output_sharpen")
     output_sharpen = osh if isinstance(osh, dict) else None
+    try:
+        bit_depth = 16 if fmt == "TIFF16" else (16 if int(params.get("bit_depth") or 8) == 16 else 8)
+    except (TypeError, ValueError):
+        bit_depth = 16 if fmt == "TIFF16" else 8
+    if bit_depth == 16 and fmt not in ("TIFF", "TIFF16", "PSD"):
+        return {"error": f"16-bit output is not supported for {fmt} (use TIFF or PSD)"}
 
     try:
         os.makedirs(dest_dir, exist_ok=True)
@@ -1407,10 +1421,9 @@ def handle_batch_export_edited(params):
             if not os.path.isfile(path):
                 raise FileNotFoundError(name)
             file_edits = load_edits(path)
-            # 16-bit TIFF 直出：RAW 且除 develop 外无其他编辑（显示域算子
-            # 8-bit 进出，掺了就回退 8-bit TIFF，诚实不虚标位深）。
-            if fmt == "TIFF16" and _edits_only_develop(file_edits) \
-                    and raw_develop.AVAILABLE and raw_develop.is_raw(path):
+            # 0.15.0：16-bit 输出走 float32 管线（任意照片/任意编辑），
+            # TIFF16 不再限制 RAW develop-only，也不再回退 8-bit。
+            if bit_depth == 16:
                 if rename_template:
                     stem = _render_export_stem(path, rename_template,
                                                start_seq + exported)
@@ -1418,16 +1431,30 @@ def handle_batch_export_edited(params):
                 else:
                     out_path = _export_unique_path(dest_dir,
                                                    os.path.splitext(name)[0], ext)
-                size = _save_tiff16(path, file_edits, out_path, max_edge,
-                                    cancel_check=lambda: _batch_is_cancelled(task_id))
+                from render_float import render_export_float, quantize16
+                arr_f, src_info = render_export_float(
+                    path, file_edits, max_edge=max_edge,
+                    output_sharpen=output_sharpen, watermark=wm,
+                    color_space=color_space,
+                    cancel_check=lambda: _batch_is_cancelled(task_id))
+                icc = None
+                if color_space == "original":
+                    icc = (src_info or {}).get("icc_profile")
+                else:
+                    from color_profiles import icc_for
+                    icc = icc_for(color_space)
+                arr16 = quantize16(arr_f)
+                if fmt == "PSD":
+                    from export_formats import save_psd
+                    save_psd(arr16, out_path, icc_profile=icc, bit_depth=16)
+                else:
+                    from export_formats import save_tiff16
+                    save_tiff16(arr16, out_path, icc_profile=icc)
                 exported += 1
                 files.append(out_path)
                 send_event("batch_export_progress",
                            {"current": i + 1, "total": total, "name": name})
                 continue
-            if fmt == "TIFF16":
-                notes.append(f"{name}: 非 RAW 或含显示域编辑，输出 8-bit TIFF"
-                             "（16-bit 仅支持 RAW develop-only）")
             img, _sw, _sh = _load_edit_base(path, file_edits)
             if img is None:
                 raise ValueError("load failed")
@@ -1456,13 +1483,19 @@ def handle_batch_export_edited(params):
                 except Exception as e:
                     send_log(f"batch_export: output sharpen skipped: {e}", "warn")
 
-            # 色彩空间:sRGB 打标 / 保留原始 ICC
+            # 色彩空间：sRGB 打标 / 宽色域转换 / 保留原始 ICC
             if color_space == "srgb":
                 try:
                     from photo_s.adjust import apply_color_management
                     out = apply_color_management(out, srgb=True)
                 except Exception as e:
                     send_log(f"batch_export: color mgmt skipped: {e}", "warn")
+            elif color_space in ("display_p3", "adobe_rgb", "prophoto"):
+                try:
+                    from color_profiles import convert_pil
+                    out = convert_pil(out, color_space)
+                except Exception as e:
+                    raise ValueError(f"color space conversion failed: {e}")
 
             # 水印：文字 / 图片 Logo（图片优先由 type 决定）
             if wm:
@@ -1509,8 +1542,13 @@ def handle_batch_export_edited(params):
             exif_bytes = out.info.get("exif") or src_info.get("exif")
             if exif_bytes and pil_fmt in ("JPEG", "TIFF", "WEBP"):
                 save_kw["exif"] = exif_bytes
-            icc = out.info.get("icc_profile") or \
-                (src_info.get("icc_profile") if color_space != "srgb" else None)
+            if color_space in ("display_p3", "adobe_rgb", "prophoto"):
+                from color_profiles import icc_for
+                icc = icc_for(color_space)
+            elif color_space == "srgb":
+                icc = out.info.get("icc_profile")
+            else:
+                icc = out.info.get("icc_profile") or src_info.get("icc_profile")
             if icc:
                 save_kw["icc_profile"] = icc
             if out.mode not in ("RGB", "L") and pil_fmt in ("JPEG", "PSD", "HEIF", "AVIF"):

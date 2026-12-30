@@ -873,6 +873,11 @@
                 <option value="blend" data-i18n="peDevHlBlend">混合</option>
                 <option value="rebuild" data-i18n="peDevHlRebuild">重建（天空/窗户）</option>
               </select></div>
+            <div class="edit-slider-row"><span><i class="ph ph-image"></i> <span data-i18n="peDevProfile">相机配置文件</span></span>
+              <select id="pe-dev-profile" class="pe-select" style="flex:1;margin-left:8px">
+                <option value="builtin:neutral" data-i18n="peDevProfileDefault">Neutral（默认）</option>
+              </select>
+              <button id="pe-dev-profile-import" class="btn btn-outline btn-sm" data-i18n="peDevProfileImport">导入 DCP…</button></div>
             <div style="font-size:11px;color:var(--text3);margin:2px 0 6px" data-i18n="peDevNote">RAW 原生解码：曝光/色温/色调滑杆在线性开发域生效</div>
           </div>
           <div class="edit-slider-row"><span><i class="ph ph-contrast"></i> <span data-i18n="peContrast">对比度</span></span><input type="range" id="pe-contrast" min="0" max="20" value="10" step="1"><span class="edit-val" id="pe-contrast-val">1.0</span></div>
@@ -1096,6 +1101,13 @@
           <div class="edit-slider-row"><span><i class="ph ph-rainbow"></i> <span data-i18n="peOpticsCaB">色差·蓝</span></span><input type="range" id="pe-optics-ca-b" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-optics-ca-b-val">0</span></div>
           <div class="edit-slider-row"><span><i class="ph ph-sun-dim"></i> <span data-i18n="peOpticsVig">暗角补偿</span></span><input type="range" id="pe-optics-vig" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-optics-vig-val">0</span></div>
           <div class="edit-slider-row"><span><i class="ph ph-circle-half"></i> <span data-i18n="peOpticsVigMid">暗角中点</span></span><input type="range" id="pe-optics-vig-mid" min="0" max="100" value="0" step="1"><span class="edit-val" id="pe-optics-vig-mid-val">0</span></div>
+          <div class="edit-slider-row"><span><i class="ph ph-rainbow"></i> <span data-i18n="peDefringePurple">去紫边</span></span><input type="range" id="pe-defringe-purple" min="0" max="100" value="0" step="1"><span class="edit-val" id="pe-defringe-purple-val">0</span></div>
+          <div class="edit-slider-row"><span><i class="ph ph-rainbow"></i> <span data-i18n="peDefringeGreen">去绿边</span></span><input type="range" id="pe-defringe-green" min="0" max="100" value="0" step="1"><span class="edit-val" id="pe-defringe-green-val">0</span></div>
+          <div class="edit-row"><span class="edit-label"><i class="ph ph-camera-rotate"></i> <span data-i18n="peLensProfile">档案匹配</span></span>
+            <span id="pe-lens-profile-name" class="edit-fname"></span>
+            <button id="pe-lens-match" class="btn btn-outline btn-sm" data-i18n="peLensMatch">自动匹配</button>
+            <button id="pe-lens-import" class="btn btn-outline btn-sm" data-i18n="peLensImport">导入…</button>
+            <button id="pe-lens-clear" class="btn btn-ghost btn-sm hidden" data-i18n-title="clear" title="清除"><i class="ph ph-x"></i></button></div>
           <div class="edit-row"><span class="edit-label"><i class="ph ph-file-plus"></i> <span data-i18n="peDngProfile">镜头档案</span></span>
             <button id="pe-optics-dng" class="btn btn-outline btn-sm" data-i18n="peDngProfileBtn">读取 DNG 档案</button></div>
         </div>
@@ -1175,8 +1187,14 @@
           </div>
           <div class="pex-row"><label data-i18n="pexFormat">格式</label>
             <select id="pex-format" class="pex-input">
-              <option value="JPEG" selected>JPEG</option><option value="PNG">PNG</option><option value="WEBP">WebP</option><option value="TIFF">TIFF</option><option value="TIFF16" data-i18n="pexFormatTiff16">16-bit TIFF (RAW)</option><option value="PSD">PSD</option><option value="HEIC">HEIC</option><option value="AVIF">AVIF</option>
+              <option value="JPEG" selected>JPEG</option><option value="PNG">PNG</option><option value="WEBP">WebP</option><option value="TIFF">TIFF</option><option value="TIFF16" data-i18n="pexFormatTiff16">16-bit TIFF</option><option value="PSD">PSD</option><option value="HEIC">HEIC</option><option value="AVIF">AVIF</option>
             </select></div>
+          <div class="pex-row" id="pex-bit-depth-row" style="display:none"><label data-i18n="pexBitDepth">位深</label>
+            <select id="pex-bit-depth" class="pex-input">
+              <option value="8" data-i18n="pexBit8" selected>8-bit</option>
+              <option value="16" data-i18n="pexBit16">16-bit</option>
+            </select>
+            <small class="pex-hint" data-i18n="pexBitHint"></small></div>
           <div class="pex-row" id="pex-quality-row"><label data-i18n="pexQuality">质量</label>
             <input type="range" id="pex-quality" min="60" max="100" step="1" value="90" style="flex:1"><b id="pex-quality-val">90</b></div>
           <div class="pex-row"><label data-i18n="pexSize">尺寸(长边)</label>
@@ -1194,8 +1212,13 @@
           <div class="pex-row" style="margin-top:-4px"><small class="pex-hint" data-i18n="pexRenameHint"></small></div>
           <div class="pex-row"><label data-i18n="pexColor">色彩空间</label>
             <select id="pex-color" class="pex-input">
-              <option value="srgb" selected>sRGB</option><option value="original" data-i18n="pexColorOrig">保留原始 ICC</option>
+              <option value="srgb" selected>sRGB</option>
+              <option value="display_p3" data-i18n="pexColorP3">Display P3</option>
+              <option value="adobe_rgb" data-i18n="pexColorAdobe">Adobe RGB (1998)</option>
+              <option value="prophoto" data-i18n="pexColorProPhoto">ProPhoto RGB</option>
+              <option value="original" data-i18n="pexColorOrig">保留原始 ICC</option>
             </select></div>
+          <div class="pex-row" style="margin-top:-4px"><small class="pex-hint" data-i18n="pexColorHint"></small></div>
           <div class="pex-row"><label data-i18n="pexWatermark">水印</label>
             <select id="pex-wm" class="pex-input">
               <option value="" data-i18n="pexWmNone" selected>无</option>
@@ -2458,6 +2481,25 @@
               <button id="btn-seg-warmup" class="btn btn-outline btn-sm" style="display:none" onclick="App.Segment.warmup()"><i class="ph ph-download-simple"></i> <span data-i18n="segDownload">下载模型</span></button>
             </div>
           </div>
+          <div class="settings-group" id="setting-profile-group">
+            <h3><i class="ph ph-camera-rotate"></i> <span data-i18n="settingsProfiles">相机 / 镜头档案</span></h3>
+            <div class="setting-row">
+              <div style="max-width:65%">
+                <div class="setting-label" data-i18n="settingsDcpLabel">相机配置文件（DCP）</div>
+                <div class="setting-desc" data-i18n="settingsDcpDesc">用户自行导入 .dcp；应用不内置第三方档案</div>
+                <div id="setting-camera-profiles" class="profile-list"></div>
+              </div>
+              <button id="btn-import-dcp" class="btn btn-outline btn-sm" data-i18n="settingsImportDcp">导入 DCP…</button>
+            </div>
+            <div class="setting-row">
+              <div style="max-width:65%">
+                <div class="setting-label" data-i18n="settingsLensLabel">镜头校正档案</div>
+                <div class="setting-desc" data-i18n="settingsLensDesc">支持 .json / Adobe .lcp / Lensfun .xml；DNG 内嵌档案自动识别</div>
+                <div id="setting-lens-profiles" class="profile-list"></div>
+              </div>
+              <button id="btn-import-lens" class="btn btn-outline btn-sm" data-i18n="settingsImportLens">导入镜头档案…</button>
+            </div>
+          </div>
           <div class="settings-group">
             <h3><i class="ph ph-user-focus"></i> <span data-i18n="msGroupTitle">个性化记忆</span></h3>
             <div class="setting-row">
@@ -2928,6 +2970,7 @@
   <script src="js/pipeline-ui.js"></script>
   <script src="js/tethered.js"></script>
   <script src="js/onboarding.js"></script>
+  <script src="js/profile-settings.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

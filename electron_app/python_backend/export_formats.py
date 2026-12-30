@@ -1,7 +1,8 @@
-"""export_formats.py — 0.14.0 扩展导出格式（PSD 扁平 / HEIC / AVIF）
+"""export_formats.py — 扩展导出格式（PSD 8/16-bit / HEIC / AVIF / 16-bit TIFF）
 
-- PSD：自研最小扁平 8-bit RGB writer（header + 可选 ICC 资源 1039 +
-  raw planar 图像数据），不引入 psd-tools 依赖。
+- PSD：自研最小扁平 RGB writer（header + 可选 ICC 资源 1039 + raw planar
+  图像数据），支持 8-bit 与 16-bit（大端 planar），不引入 psd-tools 依赖。
+- TIFF16：tifffile 写 uint16 RGB，可嵌入 ICC（tag 34675）。
 - HEIC / AVIF：pillow_heif（打包已 --collect-all=pillow_heif）。
 """
 
@@ -12,18 +13,38 @@ import numpy as np
 from PIL import Image
 
 
-def save_psd(img: Image.Image, path: str, icc_profile=None) -> str:
-    """写扁平 8-bit RGB PSD。alpha 被忽略（文档展平）。"""
-    if img.mode != "RGB":
-        img = img.convert("RGB")
-    w, h = img.size
-    arr = np.asarray(img, dtype=np.uint8)
+def save_psd(img, path: str, icc_profile=None, bit_depth: int = 8) -> str:
+    """写扁平 PSD（8-bit 或 16-bit RGB，无图层）。
+
+    ``img``: 8-bit → PIL Image 或 uint8 HxWx3 ndarray；16-bit → uint16 HxWx3
+    ndarray（Pillow 不支持 RGB 16-bit）。alpha 被忽略（文档展平）。"""
+    depth = 16 if int(bit_depth or 8) == 16 else 8
+    if depth == 16:
+        if isinstance(img, Image.Image):
+            raise ValueError("16-bit PSD 需要 uint16 ndarray 输入")
+        arr = np.asarray(img)
+        if arr.ndim != 3 or arr.shape[2] < 3:
+            raise ValueError("16-bit PSD 需要 HxWx3 uint16 数组")
+        if arr.dtype != np.uint16:
+            arr = np.clip(np.rint(arr.astype(np.float64)), 0, 65535).astype(np.uint16)
+        arr = arr[..., :3]
+    else:
+        if isinstance(img, Image.Image):
+            if img.mode != "RGB":
+                img = img.convert("RGB")
+            arr = np.asarray(img, dtype=np.uint8)
+        else:
+            arr = np.asarray(img)
+            if arr.dtype != np.uint8:
+                arr = np.clip(np.rint(arr.astype(np.float64)), 0, 255).astype(np.uint8)
+            if arr.ndim != 3 or arr.shape[2] < 3:
+                raise ValueError("PSD 需要 HxWx3 数组")
+            arr = arr[..., :3]
+    h, w = arr.shape[:2]
     chunks = []
-    # Header: 8BPS, version 1, 6 reserved bytes, channels=3, H, W, depth=8, RGB(3)
     chunks.append(b"8BPS" + struct.pack(">H", 1) + b"\x00" * 6)
-    chunks.append(struct.pack(">HIIHH", 3, int(h), int(w), 8, 3))
+    chunks.append(struct.pack(">HIIHH", 3, int(h), int(w), depth, 3))
     chunks.append(struct.pack(">I", 0))  # Color Mode Data
-    # Image Resources: optional ICC profile (id 1039)
     res = b""
     if icc_profile:
         icc = bytes(icc_profile)
@@ -39,8 +60,13 @@ def save_psd(img: Image.Image, path: str, icc_profile=None) -> str:
     chunks.append(struct.pack(">I", len(res)) + res)
     chunks.append(struct.pack(">I", 0))  # Layer and Mask Info
     chunks.append(struct.pack(">H", 0))  # Image Data: raw, planar RGB
-    for c in range(3):
-        chunks.append(np.ascontiguousarray(arr[..., c]).tobytes())
+    if depth == 16:
+        for c in range(3):
+            plan = np.ascontiguousarray(arr[..., c].astype(">u2"))
+            chunks.append(plan.tobytes())
+    else:
+        for c in range(3):
+            chunks.append(np.ascontiguousarray(arr[..., c]).tobytes())
 
     tmp = path + ".tmp"
     try:
@@ -53,6 +79,23 @@ def save_psd(img: Image.Image, path: str, icc_profile=None) -> str:
         except Exception:
             pass
         raise
+    return path
+
+
+def save_tiff16(arr16, path: str, icc_profile=None) -> str:
+    """写 16-bit RGB TIFF（tifffile）；可选嵌入 ICC（tag 34675）。"""
+    import tifffile
+    arr = np.asarray(arr16)
+    if arr.ndim != 3 or arr.shape[2] < 3:
+        raise ValueError("TIFF16 需要 HxWx3 数组")
+    arr = np.ascontiguousarray(arr[..., :3])
+    if arr.dtype != np.uint16:
+        arr = np.clip(np.rint(arr.astype(np.float64)), 0, 65535).astype(np.uint16)
+    kw = {"photometric": "rgb"}
+    if icc_profile:
+        icc = bytes(icc_profile)
+        kw["extratags"] = [(34675, "B", len(icc), icc, False)]
+    tifffile.imwrite(path, arr, **kw)
     return path
 
 
@@ -91,12 +134,13 @@ def save_heif_avif(img: Image.Image, path: str, fmt: str = "HEIF",
     return path
 
 
-def save_export_image(out: Image.Image, path: str, fmt: str, quality: int = 90,
-                      pil_fmt=None, save_kw=None, icc_profile=None) -> str:
+def save_export_image(out, path: str, fmt: str, quality: int = 90,
+                      pil_fmt=None, save_kw=None, icc_profile=None,
+                      bit_depth: int = 8) -> str:
     """统一分派：PSD/HEIC/AVIF 走扩展 writer，其余沿用 PIL save_kw。"""
     fmt = str(fmt or "JPEG").upper()
     if fmt == "PSD":
-        return save_psd(out, path, icc_profile=icc_profile)
+        return save_psd(out, path, icc_profile=icc_profile, bit_depth=bit_depth)
     if fmt in ("HEIC", "AVIF"):
         return save_heif_avif(out, path, fmt=pil_fmt or ("HEIF" if fmt == "HEIC" else "AVIF"),
                               quality=quality, icc_profile=icc_profile)

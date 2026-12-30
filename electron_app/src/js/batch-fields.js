@@ -30,7 +30,7 @@ const BatchFields = {
     },
     {
       id: 'lens', icon: 'ph-aperture', i18n: 'bfGroupLens', descI18n: 'bfGroupLensDesc',
-      keys: ['optics', 'calibration'],
+      keys: ['optics', 'optics_profile', 'defringe', 'calibration'],
     },
     {
       id: 'masks', icon: 'ph-mask-sad', i18n: 'bfGroupMasks', descI18n: 'bfGroupMasksDesc',

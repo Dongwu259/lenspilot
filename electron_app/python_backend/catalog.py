@@ -572,8 +572,8 @@ def handle_catalog_relink_root(params):
 def _sidecars(path):
     """同一照片的 sidecar 候选：<stem>.xmp / <name>.<ext>.xmp / .edit.json / .vcopies.json。"""
     stem = os.path.splitext(path)[0]
-    return [stem + ".xmp", path + ".xmp", stem + ".edit.json",
-            stem + ".vcopies.json"]
+    return [stem + ".xmp", path + ".xmp", path + ".edit.json",
+            stem + ".edit.json", stem + ".vcopies.json"]
 
 
 @command("catalog_rename_photo", "catalog",
@@ -639,6 +639,11 @@ def handle_catalog_rename_photo(params):
         except Exception as e:
             errors.append({"path": src, "error": str(e)})
             continue
+        try:
+            import project_store
+            project_store.rename_edits(src, dst)
+        except Exception:
+            pass
         for s_src, s_dst in zip(_sidecars(src), _sidecars(dst)):
             if not os.path.isfile(s_src):
                 continue
@@ -724,6 +729,11 @@ def handle_catalog_delete_photos(params):
                         _remove_with_retry(sc)
                     except Exception as e:
                         errors.append({"path": sc, "error": str(e)})
+            try:
+                import project_store
+                project_store.delete_edits(path)
+            except Exception:
+                pass
             mutated.append(path)
             db.photo_delete([pid])
             deleted += 1

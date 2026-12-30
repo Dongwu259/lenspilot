@@ -130,6 +130,8 @@ DEFAULT_EDITS = {
     "optics": None,      # 镜头校正（P4，见 optics_fix.py）；None = 关
     # {"distortion": -100..100, "ca_r": -100..100, "ca_b": -100..100,
     #  "vig": -100..100, "vig_mid": 0..100, "ca": 旧协议兼容}
+    "optics_profile": None,  # 0.15.0 镜头档案快照（见 optics_profile.py）；None = 关
+    "defringe": None,    # 0.15.0 去边 {"purple":0..100,"green":0..100}；None = 关
     "calibration": None,  # 相机校准（P6，见 calibration.py）；None = 关
     # {"shadows_tint","r_hue","r_sat","g_hue","g_sat","b_hue","b_sat": -100..100}
     # ── PhotoS v2.5 AI 自动修图（auto-tone 预测参数快照；None = 关） ──
@@ -244,10 +246,26 @@ def _apply_pixel(pil_img, edits, cancel_check=None):
 
     # ── 镜头校正（P4-3）：光学缺陷先修，再谈影调 ──
     try:
+        op = edits.get("optics_profile")
+        if isinstance(op, dict):
+            from optics_profile import apply_optics_profile_pil
+            img = apply_optics_profile_pil(img, op)
+    except Exception:
+        pass
+    try:
         optics = edits.get("optics")
         if optics and isinstance(optics, dict):
             from optics_fix import apply_optics
             img = apply_optics(img, optics)
+    except Exception:
+        pass
+    try:
+        df = edits.get("defringe")
+        if isinstance(df, dict) and (float(df.get("purple") or 0) > 0.01
+                                     or float(df.get("green") or 0) > 0.01):
+            from photo_s.grade import apply_defringe
+            img = apply_defringe(img, purple=float(df.get("purple") or 0),
+                                 green=float(df.get("green") or 0))
     except Exception:
         pass
 
@@ -593,23 +611,32 @@ def _apply_pixel(pil_img, edits, cancel_check=None):
     return img
 
 def load_edits(img_path):
-    """Load persisted edit parameters from sidecar JSON."""
+    """Load persisted edit parameters from sidecar JSON (fallback: project.lpcat)."""
+    saved = None
     try:
         ep = _edit_path(img_path)
         if os.path.exists(ep):
             with open(ep, "r", encoding="utf-8") as f:
-                saved = json.load(f)
-            # Merge with defaults to fill any missing keys
-            merged = dict(DEFAULT_EDITS)
-            merged.update(saved)
-            return merged
+                data = json.load(f)
+            if isinstance(data, dict):
+                saved = data
     except Exception:
-        pass
+        saved = None
+    if saved is None:
+        try:
+            import project_store
+            saved = project_store.get_raw_edits(img_path)
+        except Exception:
+            saved = None
+    if isinstance(saved, dict):
+        merged = dict(DEFAULT_EDITS)
+        merged.update(saved)
+        return merged
     return dict(DEFAULT_EDITS)
 
 
 def save_edits(img_path, edits):
-    """Persist edit parameters to sidecar JSON."""
+    """Persist edit parameters to sidecar JSON + mirror into project.lpcat."""
     try:
         ep = _edit_path(img_path)
         # Only save non-default values to keep file small
@@ -622,6 +649,15 @@ def save_edits(img_path, edits):
             os.replace(tmp, ep)
         elif os.path.exists(ep):
             os.remove(ep)  # all defaults → delete sidecar
+        # 中央项目库镜像（best-effort；失败不影响 sidecar 保存）
+        try:
+            import project_store
+            if to_save:
+                project_store.put_edits(img_path, to_save)
+            else:
+                project_store.delete_edits(img_path)
+        except Exception as pe:
+            send_log(f"project_store mirror failed: {pe}", "warn")
         return True
     except Exception as e:
         send_log(f"save_edits failed: {e}", "warn")
@@ -629,8 +665,14 @@ def save_edits(img_path, edits):
 
 
 def has_edits(img_path):
-    """Check if a photo has non-default edits."""
-    return os.path.exists(_edit_path(img_path))
+    """Check if a photo has non-default edits (sidecar or project.lpcat)."""
+    if os.path.exists(_edit_path(img_path)):
+        return True
+    try:
+        import project_store
+        return project_store.has_edits(img_path)
+    except Exception:
+        return False
 
 # ── P1-2 预览分级缓存：解码层 + 几何层 ──
 # 滑杆迟滞的大头是 RAW 内嵌预览解码与几何重排；按参数组缓存这两级后，

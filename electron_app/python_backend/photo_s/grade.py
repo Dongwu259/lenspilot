@@ -588,6 +588,40 @@ def apply_point_color(img: Image.Image, targets: list) -> Image.Image:
     return _finish_grade(img, _from_hsv(new_hue, new_sat, new_val), alpha)
 
 
+# ── Defringe（紫边/绿边去边，0.15.0） ───────────────────────────────────────
+
+def apply_defringe(img: Image.Image, purple: float = 0.0,
+                   green: float = 0.0) -> Image.Image:
+    """Desaturate purple/green high-saturation fringes (edge color fringing).
+
+    ``purple`` / ``green`` 0..100; only affects saturated pixels in the
+    corresponding hue bands, weighted by brightness so neutral areas stay put.
+    """
+    try:
+        p = max(0.0, min(100.0, float(purple or 0.0)))
+        g = max(0.0, min(100.0, float(green or 0.0)))
+    except (TypeError, ValueError):
+        return img
+    if p < 1e-3 and g < 1e-3:
+        return img
+    arr, alpha = _normalize_grade_input(img)
+    hue, sat, val = _to_hsv(arr)
+    hue_deg = hue * 360.0
+    t = np.zeros_like(hue)
+    sat_gate = _smoothstep(0.12, 0.45, sat)
+    val_gate = _smoothstep(0.15, 0.55, val)
+    if p > 1e-3:
+        dist = np.abs(_hue_distance_deg(hue_deg, 300.0))
+        hm = np.exp(-(dist ** 2) / (2.0 * 35.0 ** 2))
+        t = np.maximum(t, (p / 100.0) * hm * sat_gate * val_gate)
+    if g > 1e-3:
+        dist = np.abs(_hue_distance_deg(hue_deg, 120.0))
+        hm = np.exp(-(dist ** 2) / (2.0 * 30.0 ** 2))
+        t = np.maximum(t, (g / 100.0) * hm * sat_gate * val_gate)
+    new_sat = np.clip(sat * (1.0 - t), 0.0, 1.0)
+    return _finish_grade(img, _from_hsv(hue, new_sat, val), alpha)
+
+
 # ── Clarity / texture (local contrast) ──────────────────────────────────────
 
 def _usm_local_contrast(img: Image.Image, amount: float,

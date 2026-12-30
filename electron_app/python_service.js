@@ -321,7 +321,7 @@ class PythonService extends EventEmitter {
         'merge_hdr', 'merge_hdr_preview', 'merge_hdr_batch', 'stack_photos', 'stack_preview', 'merge_panorama', 'merge_panorama_preview', 'merge_panorama_batch', 'detect_panorama_groups', 'import_xmp_presets', 'import_lr_develop', 'export_xmp',
         'scan_images', 'list_images_in_folder', 'tether_install_driver', 'auto_tone_download', 'auto_tone_editor',
         'catalog_add_root', 'catalog_rescan_root', 'catalog_relink_root',
-        'catalog_set_meta', 'catalog_sync_xmp'];
+        'catalog_set_meta', 'catalog_sync_xmp', 'project_sync', 'export_annotation_dataset'];
       const timeout = longCmds.includes(command) ? 1800000 : this._cmdTimeout;
       const timer = setTimeout(() => {
         this.pending.delete(id);
