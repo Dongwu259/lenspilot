@@ -1,8 +1,8 @@
-# Microsoft Store 上架材料 — LensPilot v0.13.0
+# Microsoft Store 上架材料 — LensPilot v0.14.0
 
 > Partner Center 提交流程见文末「操作清单」。素材：`store-logo-300x300.png`、
-> `hero-1920x1080-zh/en.png`、`../msix/Assets/`（包内磁贴图标）。截图见「截图」章节（0.13.0 沿用 v0.12.1 已上传截图，不重拍）。
-> 本次 0.13.0 更新把简短说明 / 完整描述 / 20 条产品功能 / 更新说明 / 关键词更新到包含全景拼接（商店当前上架为 0.12.1，本次提交 0.13.0.0）。**按发布决定：0.13.0 不重拍商店截图、不重制宣传片，沿用 v0.12.1 的中英文各 10 张 1920×1080 截图。**
+> `hero-1920x1080-zh/en.png`、`../msix/Assets/`（包内磁贴图标）。截图见「截图」章节（0.14.0 沿用 v0.12.1 已上传截图，不重拍）。
+> 本次 0.14.0 更新把简短说明 / 完整描述 / 20 条产品功能 / 更新说明 / 关键词更新到包含编辑深度、Lightroom 元数据互通与输出链路（本次提交 0.14.0.0）。**按发布决定：0.14.0 不重拍商店截图、不重制宣传片，沿用 v0.12.1 的中英文各 10 张 1920×1080 截图。**
 
 ---
 
@@ -13,7 +13,7 @@
 **商店显示名**：LensPilot - AI 摄影师工作流
 
 **简短说明（搜索结果摘要）**：
-AI 摄影师工作流软件：智能选片、一键修图、HDR 合成、RAW 堆栈、全景拼接、四色轮调色、透视校准与客户交付。开源免费，AI 全部本地运行，照片不出你的电脑。
+AI 摄影师工作流软件：智能选片、一键修图、HDR 合成、全景拼接、四色轮调色、透视校准、Lightroom 元数据互通与客户交付。开源免费，AI 全部本地运行，照片不出你的电脑。
 
 **完整描述**：
 
@@ -22,7 +22,7 @@ LensPilot 把摄影师从拷卡到交付的完整流程装进一个桌面应用�
 【目录管理】
 · 导入文件夹建立照片目录库，自动读 EXIF / RAW 元数据；文件夹树、搜索、星级、色标、旗标、关键词、收藏夹
 · RAW+JPEG 自动堆叠成一组，RAW 为主图；改名/删除整组处理
-· 星级/色标/关键词写回 XMP sidecar，与主流修图软件互通
+· 星级/色标/旗标、标题/说明/作者/版权/地点与层级关键词写回 XMP sidecar，与主流修图软件互通，并可将编辑参数写入 Lightroom XMP
 
 【AI 选片】
 · 理解整组照片的批次风格与光线，同一批照片统一校准评分
@@ -39,11 +39,12 @@ LensPilot 把摄影师从拷卡到交付的完整流程装进一个桌面应用�
 
 【专业编辑器】
 · RAW 格式支持（Canon / Nikon / Sony / Fuji 等）
+· 基础与细节：Whites/Blacks 白色/黑色色阶、四参数锐化（数量 / 半径 / 细节 / 蒙版）、拆分降噪（明亮度 / 颜色 / 细节 / 对比度）；局部调整 14 项；污点工具支持修复 / 仿制 / 红眼与内容感知移除
 · 分阶段修图：构图 → 曝光 → 色彩 → 风格，逐步推进
 · 类达芬奇 2×2 四色轮（阴影 / 中间调 / 高光 / 全局 Offset，OKLab 感知空间）+ 八色混色器；保留旧三向分级滑杆
 · 透视校准：自动垂直（建筑竖直轮廓 + roll 联合校正）、垂直/水平透视、缩放、自动裁边与构图网格
 · 构图候选与自动找平、Compare / Survey 对比模式、缩放到 1600% 检查细节
-· 批量导出可中断、断点续传；修图中可单张/多张临时导出并加导出标记
+· 导出预设、重命名模板与起始序号、屏幕 / 哑光 / 光面输出锐化、PSD / HEIC / AVIF；批量导出可中断、断点续传；修图中可单张/多张临时导出并加导出标记
 
 【合成工作区】
 · 包围曝光 HDR：自动识别包围组、手持自动对齐、去鬼影、10-bit 精度输出（16-bit TIFF + JPEG 预览）
@@ -78,7 +79,7 @@ LensPilot 把摄影师从拷卡到交付的完整流程装进一个桌面应用�
 1. 目录库导入文件夹即自动索引，读取相机、镜头、ISO、快门、光圈、焦距与拍摄时间。
 2. RAW+JPEG 自动堆叠成一组，RAW 为主图，改名、删除与星级都按组处理。
 3. 个人星级、色标、旗标、关键词、收藏夹与智能收藏可任意组合筛选。
-4. 星级、色标与关键词写回 XMP sidecar，与主流修图软件互通并保留已有修图参数。
+4. 星级、色标、旗标、标题/说明/作者/版权/地点与层级关键词写入 XMP sidecar，可与 Lightroom 等主流修图软件互通并保留已有修图参数。
 5. 拷卡完成自动收录目录，目标文件夹增量重扫，拔盘后照片标记离线且不丢记录。
 6. AI 选片按整批光线与风格校准评分，自动分出精华、可用与待淘汰。
 7. 评分热力图显示模型关注区域，评分依据看得见。
@@ -87,22 +88,23 @@ LensPilot 把摄影师从拷卡到交付的完整流程装进一个桌面应用�
 10. AI 修图一键给出曝光、白平衡、对比度、饱和度、鲜艳度、清晰度、纹理与去雾参数，并支持前后同屏对比拉幕。
 11. 预设卡片墙悬停即时预览，支持参考型预设定调与整组套用，XMP 预设可导入导出。
 12. RAW 原生解码，白平衡、曝光与高光恢复在 RAW 线性域生效，可导出 16-bit TIFF。
-13. 局部调整支持线性、径向、笔刷、亮度、颜色、天空、主体与背景蒙版，并可加选/减选笔刷精修。
-14. 镜头校正包含畸变、倍率色差与暗角补偿；污点修复、仿制图章与红眼校正让人像清理不用换软件。
-15. 批量导出支持 JPEG/TIFF/PNG、尺寸、色彩空间、文字或图片水印，可中断续跑。
+13. 局部调整支持线性、径向、笔刷、亮度、颜色、天空、主体与背景蒙版，共 14 项参数（含白色/黑色色阶与色调），并可加选/减选笔刷精修。
+14. 镜头校正包含畸变、倍率色差与暗角补偿；污点工具支持修复、仿制图章、红眼校正与内容感知移除。
+15. 批量导出支持 JPEG/TIFF/PNG/PSD/HEIC/AVIF、导出预设、重命名模板与起始序号、屏幕/哑光/光面输出锐化、尺寸、色彩空间与水印，可中断续跑。
 16. 「合成」工作区：包围曝光 HDR 一键合成（10-bit 精度、手持自动对齐、去鬼影、自动分组与批量）与 RAW/照片堆栈（平均/中值/最大值/最小值，16-bit TIFF + JPEG + 配方）。
 17. 全景拼接：多张有重叠的照片自动识别全景组并排序、自动配准；支持自动 / 圆柱 / 球面 / 平面投影、曝光匹配、接缝融合与自动裁边，输出 16-bit TIFF + JPEG + 配方。
 18. 透视校准自动检测建筑竖直轮廓并联合校正 roll，支持垂直/水平透视、透视缩放、自动裁边与构图网格。
-19. 调色面板新增类达芬奇 2×2 四色轮（阴影/中间调/高光/全局 Offset，OKLab 感知空间）与升级版八色混色器，保留旧三向滑杆兼容。
+19. 调色面板含类达芬奇 2×2 四色轮（OKLab 感知空间）与八色混色器；编辑器另含 Whites/Blacks、四参数锐化与拆分降噪，保留旧三向滑杆兼容。
 20. 联机拍摄、云端相册交付与客户在线选片；AI 全部本地运行，代码 GPL-3.0 开源。
 
-**更新说明（v0.13.0）**：
-- 新增「全景拼接」（合成工作区）：多张有重叠的照片自动合成全景图——按拍摄时间 / 相机 / 焦距 / 邻接重叠度自动识别全景组并排序，自动配准；支持自动 / 圆柱 / 球面 / 平面投影；线性域曝光匹配、接缝融合与自动裁边。
-- RAW 16-bit 线性输入 → 16-bit TIFF + JPEG 预览 + 配方 JSON；冲突自动编号、绝不覆盖原图；低分辨率预览不写文件，全分辨率合成带进度/取消并支持批量；合成页新增全景四步面板，修图页勾选照片点「全景拼接」直达并预填。
-- 包含 0.12.1 / 0.12.0 全部功能（HDR 合成、RAW/照片堆栈、四色轮、透视校准）与首次使用体验修复；覆盖安装保留登录状态、目录库、工作台与已有编辑记录。
+**更新说明（v0.14.0）**：
+- 编辑深度：新增白色/黑色色阶（Whites/Blacks）、四参数锐化（数量/半径/细节/蒙版）与拆分降噪（明亮度/颜色/细节/对比度）；局部调整扩展到 14 项（含色调/白黑色阶）；污点工具新增内容感知「移除」。
+- 元数据与 Lightroom 互通：标题/说明/作者/版权/地点写入 XMP 与目录；层级关键词（`父|子|叶`，写入 `lr:hierarchicalSubject` + `dc:subject`）；编辑器可一键把当前编辑写入 Lightroom XMP（`crs:`）；LR XMP 映射扩展到锐化/降噪/校准/色轮/透视/裁剪。
+- 输出链路：导出预设（3 内置 + 用户保存）、重命名模板与起始序号、屏幕/哑光/光面输出锐化、PSD/HEIC/AVIF 导出；TIFF16 回退时明确提示，不虚标位深。
+- 包含 0.13.0 全景拼接及更早全部功能与修复；覆盖安装保留登录状态、目录库、工作台与已有编辑记录。真 16-bit 输出仍仅限 RAW develop-only。
 
 **关键词（7 个，每个 ≤30 字符）**：
-摄影修图 / AI选片 / RAW堆栈 / HDR合成 / 全景拼接 / 照片调色 / 批量修图
+摄影修图 / AI选片 / HDR合成 / 全景拼接 / 批量修图 / Lightroom互通 / 专业修图
 
 **类别**：照片和视频（Photo & video）
 **子类别**：实用工具 / 工具（若商店后台允许改选「照片编辑」可提升摄影类目发现性；不改不影响提交）
@@ -116,7 +118,7 @@ LensPilot 把摄影师从拷卡到交付的完整流程装进一个桌面应用�
 **Store display name**: LensPilot - AI Photo Workflow
 
 **Short description**:
-AI workflow for photographers: smart culling, one-click retouching, HDR merging, RAW stacking, panorama stitching, color wheels, perspective calibration and client delivery. Free & open source. All AI runs locally — your photos never leave your PC.
+AI workflow for photographers: smart culling, one-click retouching, HDR merging, panorama stitching, color wheels, perspective calibration, Lightroom XMP metadata interop and client delivery. Free & open source. All AI runs locally — your photos never leave your PC.
 
 **Description**:
 
@@ -125,7 +127,7 @@ LensPilot puts the whole photographer workflow — import, catalog, AI culling, 
 [Catalog]
 · Import folders into a searchable library with EXIF/RAW metadata; folder tree, search, ratings, color labels, flags, keywords, collections
 · RAW+JPEG pairs stack automatically with the RAW as master; rename/delete as a group
-· Ratings, labels and keywords sync to XMP sidecars, interoperable with mainstream editors
+· Ratings, labels, flags, title/caption/creator/copyright/location and hierarchical keywords sync to XMP sidecars, interoperable with Lightroom and other editors; edits can be written back to Lightroom XMP
 
 [AI Culling]
 · Understands batch style and lighting across the whole shoot, calibrating scores consistently
@@ -142,11 +144,12 @@ LensPilot puts the whole photographer workflow — import, catalog, AI culling, 
 
 [Pro Editor]
 · RAW support (Canon / Nikon / Sony / Fuji and more)
+· Tone & detail: Whites/Blacks, 4-parameter sharpening (amount / radius / detail / masking), split noise reduction (luminance / color / detail / contrast); 14 local adjustment parameters; spot healing, clone, red-eye and content-aware removal
 · Stage-wise editing: crop → exposure → color → style
 · DaVinci-style 2×2 color wheels (shadows / midtones / highlights / global offset in OKLab) plus an 8-range color mixer; legacy 3-way sliders kept compatible
 · Perspective calibration: auto-vertical (building verticals + roll correction), vertical/horizontal perspective, scale, auto crop and composition grid
 · Crop candidates with auto-level, Compare / Survey modes, up to 1600% zoom
-· Interruptible batch export with resume; temporary single/multi export and export marks while editing
+· Export presets, rename templates with start sequence, screen / matte / glossy output sharpening, PSD / HEIC / AVIF; interruptible batch export with resume; temporary single/multi export and export marks while editing
 
 [Compose]
 · Exposure-bracket HDR merge: auto bracket grouping, handheld auto alignment, deghosting, 10-bit output (16-bit TIFF + JPEG preview)
@@ -181,7 +184,7 @@ LensPilot puts the whole photographer workflow — import, catalog, AI culling, 
 1. Import a folder into the catalog and get camera, lens, ISO, shutter, aperture, focal length and capture time indexed automatically.
 2. RAW+JPEG pairs stack automatically with the RAW as master; rename, delete and rate the pair as one.
 3. Combine personal star ratings, color labels, flags, keywords, collections and smart collections in any filter.
-4. Ratings, labels and keywords sync to XMP sidecars, interoperable with mainstream editors while preserving existing develop settings.
+4. Ratings, labels, flags, title/caption/creator/copyright/location and hierarchical keywords write to XMP sidecars, interoperable with Lightroom and other editors while preserving existing develop settings.
 5. Card copies are imported automatically; rescans are incremental and offline photos keep their records.
 6. AI culling calibrates scores across the whole shoot and tiers photos into picks, maybes and rejects.
 7. A score heatmap shows where the model looked, so every score has a visible reason.
@@ -190,21 +193,22 @@ LensPilot puts the whole photographer workflow — import, catalog, AI culling, 
 10. One click of AI Edit returns exposure, white balance, contrast, saturation, vibrance, clarity, texture and dehaze parameters, with a before/after split view.
 11. The preset card wall previews on hover, applies one look to a whole shoot, learns a look from a reference image, and imports/exports XMP presets.
 12. Native RAW decoding applies white balance, exposure and highlight recovery in the RAW linear domain, with 16-bit TIFF export.
-13. Local adjustments include linear, radial, brush, luminance, color, sky, subject and background masks, with add/subtract brush refinement.
-14. Lens correction covers distortion, lateral chromatic aberration and vignetting; spot healing, clone stamp and red-eye correction keep portrait cleanup inside the app.
-15. Batch export supports JPEG/TIFF/PNG, size, color space and text or image watermarks, and can be interrupted and resumed.
+13. Local adjustments include linear, radial, brush, luminance, color, sky, subject and background masks with 14 parameters (including whites/blacks and tint), plus add/subtract brush refinement.
+14. Lens correction covers distortion, lateral chromatic aberration and vignetting; spot tools include healing, clone stamp, red-eye correction and content-aware removal.
+15. Batch export supports JPEG/TIFF/PNG/PSD/HEIC/AVIF, export presets, rename templates with sequence start, screen/matte/glossy output sharpening, size, color space and text or image watermarks, and can be interrupted and resumed.
 16. Compose workspace: exposure-bracket HDR merge (10-bit precision, handheld auto alignment, deghosting, auto grouping, batch) and RAW/photo stacking (average/median/maximum/minimum, 16-bit TIFF + JPEG + recipe).
 17. Panorama stitching: auto-detect and order overlapping photo groups, auto-register; auto / cylindrical / spherical / perspective projection, exposure matching, seam blending and auto crop; 16-bit TIFF + JPEG + recipe output.
 18. Perspective calibration detects building verticals and roll, with vertical/horizontal perspective, scale, auto crop and composition grid.
-19. DaVinci-style 2×2 color wheels (shadows / midtones / highlights / global offset in OKLab) plus an upgraded 8-range color mixer, with legacy 3-way sliders kept compatible.
+19. DaVinci-style 2×2 color wheels (OKLab) plus an 8-range color mixer; the editor also includes Whites/Blacks, 4-parameter sharpening and split noise reduction, with legacy 3-way sliders kept compatible.
 20. Tethered shooting, cloud album delivery and client online proofing; all AI runs locally and the code is GPL-3.0 open source.
 
-**What's new (v0.13.0)**:
-- New Panorama Stitching in the Compose workspace: automatically stitch overlapping photos into a panorama — detect and order panorama groups by capture time, camera, focal length and adjacent overlap, auto-register, choose auto / cylindrical / spherical / perspective projection, match exposure in linear space, blend seams and auto crop.
-- Native 16-bit linear RAW input → 16-bit TIFF + JPEG preview + recipe JSON; unique output names never overwrite originals; low-resolution preview writes no files; full-resolution stitching has progress and cancel, with batch support; new 4-step panorama panel in Compose, and the Retouch page Panorama button jumps there with selected photos prefilled.
-- Includes all features and fixes from 0.12.1 / 0.12.0 (HDR merge, RAW/photo stacking, color wheels, perspective calibration, first-run UX fixes); existing login state, catalog, workbench batches and edits are preserved on upgrade.
+**What's new (v0.14.0)**:
+- Editing depth: Whites/Blacks sliders, 4-parameter sharpening (amount / radius / detail / masking), split noise reduction (luminance / color / detail / contrast), 14 local adjustment parameters, and content-aware spot removal.
+- Metadata & Lightroom interop: IPTC title / caption / creator / copyright / location written to XMP and catalog; hierarchical keywords (`parent|child|leaf`, written to `lr:hierarchicalSubject` + `dc:subject`); one-click "Write to Lightroom XMP" merges edits into `crs:`; expanded LR XMP mapping for sharpen, noise reduction, calibration, color grade, perspective and crop.
+- Output chain: export presets (3 built-in + user presets), rename templates with start sequence, screen / matte / glossy output sharpening, PSD / HEIC / AVIF export; TIFF-16 fallback now clearly notes when 8-bit output is produced.
+- Includes all 0.13.0 panorama stitching and earlier features; existing login state, catalog, workbench batches and edits are preserved on upgrade. True 16-bit output remains RAW develop-only for now.
 
-**Keywords**: photo editing / AI culling / RAW stacking / HDR merge / panorama stitching / color grading / batch edit
+**Keywords**: photo editing / AI culling / HDR merge / panorama stitching / batch edit / Lightroom interop / professional editing
 
 **Category**: Photo & video
 **Subcategory**: Utilities & tools (Photo editing if editable in Partner Center; optional)
@@ -238,7 +242,7 @@ Bundled third-party open-source components remain under their respective license
 - 只使用生成器下载的官方 PNG/PDF 素材；不要自行绘制、改色、拉伸或旋转；屏幕显示高度 ≥32px，留白优先 ¼ 徽标高度；「Microsoft Store」保持英文不翻译。
 - 生成器可输出静态 `<a><img></a>` 或 `<ms-store-badge>` Web Component（自动适配浅色/深色）。
 
-## Partner Center 操作清单（v0.12.0 更新）
+## Partner Center 操作清单（v0.14.0 更新）
 
 ### 先要拿到的 3 个值（Partner Center → 应用和服务 → 你的应用 → 应用标识）
 
@@ -248,7 +252,7 @@ Bundled third-party open-source components remain under their respective license
 | Package/Identity/Publisher | `CN=8A4F3C2E-...` | 填 `publisher`（必须逐字符一致） |
 | Publisher display name | `Dongwu259` | 填 `publisherDisplayName` |
 
-拿到后：改 `electron_app/packaging/msix/appx-identity.json` → `cd electron_app && build-win-store.bat` → 产物 `package\LensPilot_0.12.0.0_x64.msix`（未签名，商店上传用；**不要**对商店包自签名）。
+拿到后：改 `electron_app/packaging/msix/appx-identity.json` → `cd electron_app && build-win-store.bat` → 产物 `package\LensPilot_0.14.0.0_x64.msix`（未签名，商店上传用；**不要**对商店包自签名）。
 
 ### 表单字段速查
 
@@ -272,24 +276,24 @@ Bundled third-party open-source components remain under their respective license
 | 包内能力 | 已声明 `runFullTrust` + `internetClient`；无额外受限能力；允许商店签名 |
 | 认证备注 | 用下方英文段落 + 审核账号（只填私有备注，绝不入库） |
 
-### 提交流程（v0.12.0 更新已上架应用）
+### 提交流程（v0.14.0 更新已上架应用）
 
 1. **Partner Center**：应用和服务 → `Lenspilot灵摄` → 提交更新（新建提交）。
-2. **软件包**：上传 `D:\lenspilot\package\LensPilot_0.13.0.0_x64.msix`（设备家族 Windows.Desktop；架构 x64；包含 0.13.0 全景拼接 + 0.12.x 全部功能与修复；无需再上传旧版 MSIX）。
+2. **软件包**：上传 `D:\lenspilot\package\LensPilot_0.14.0.0_x64.msix`（设备家族 Windows.Desktop；架构 x64；包含 0.14.0 编辑深度/元数据互通/输出链路 + 0.13.0 全景拼接与更早全部功能；无需再上传旧版 MSIX）。
 3. **商店一览**：zh-CN 与 en-US 分别更新下列字段（其余字段沿用首次提交，不改）：
-   - **简短说明 / Short description** → 用上文 0.13.0 版本（含全景拼接）
-   - **完整描述 / Description** → 用上文 0.13.0 版本（含「合成工作区」全景拼接）
-   - **产品功能（20 条）/ Product features (20)** → 用上文 0.13.0 版本
-   - **更新说明 / What's new** → 用上文「更新说明（v0.13.0）」/「What's new (v0.13.0)」
-   - **关键词 / Keywords** → 用上文 0.13.0 版本
-4. **截图**：**0.13.0 不重拍，直接沿用 0.12.1 已上传的中文/英文各 10 张 PNG 1920×1080**（见「截图」章节；商店后台已有则无需改动）。
+   - **简短说明 / Short description** → 用上文 0.14.0 版本（含 Lightroom 元数据互通）
+   - **完整描述 / Description** → 用上文 0.14.0 版本（含编辑深度与输出链路）
+   - **产品功能（20 条）/ Product features (20)** → 用上文 0.14.0 版本
+   - **更新说明 / What's new** → 用上文「更新说明（v0.14.0）」/「What's new (v0.14.0)」
+   - **关键词 / Keywords** → 用上文 0.14.0 版本
+4. **截图**：**0.14.0 不重拍，直接沿用 0.12.1 已上传的中文/英文各 10 张 PNG 1920×1080**（见「截图」章节；商店后台已有则无需改动）。
 5. **其他字段**：定价、市场、隐私问卷、年龄分级、系统要求、能力等保持不变。
-6. **认证备注**（英文，私有）：沿用下方段落；如审核员问及新功能，可用「HDR merging, stacking, panorama stitching, perspective correction and color wheels run entirely locally with no additional downloads or accounts.」回答。测试账号密码只填 Partner Center 私有备注，**绝不写入仓库或文档**。
+6. **认证备注**（英文，私有）：沿用下方段落；如审核员问及新功能，可用「HDR merging, stacking, panorama stitching, perspective correction, color wheels, sharpening, noise reduction, metadata editing, XMP export and content-aware spot removal run entirely locally with no additional downloads or accounts.」回答。测试账号密码只填 Partner Center 私有备注，**绝不写入仓库或文档**。
 7. **提交认证**：一般 24–48 小时；被拒按报告修复后重新提交。
 
 ### 认证备注（英文，直接粘贴）
 
-> LensPilot is a free open-source (GPL-3.0) desktop app for photographers, packaged as MSIX (desktop bridge, full trust). All app features work fully offline and without any account. On first use it downloads its AI scoring model (~45MB, CPU edition) from the developer's own server over HTTPS; the download runs in the background and never blocks the app. The built-in AI assistant uses a local LLM bundled with the app and needs no API key. HDR merging, stacking, panorama stitching, perspective correction and color wheels run entirely locally with no additional downloads or accounts. Tethered shooting (optional, in-app guided) triggers a standard Windows UAC prompt to install a camera driver (libwdi/WinUSB); without a camera or driver the app degrades to folder-watch mode and everything else works. Cloud album delivery needs a free account (2GB storage) — it is optional, and no paid content is gated inside the app. This store build does not self-update: updates are delivered through Microsoft Store.
+> LensPilot is a free open-source (GPL-3.0) desktop app for photographers, packaged as MSIX (desktop bridge, full trust). All app features work fully offline and without any account. On first use it downloads its AI scoring model (~45MB, CPU edition) from the developer's own server over HTTPS; the download runs in the background and never blocks the app. The built-in AI assistant uses a local LLM bundled with the app and needs no API key. HDR merging, stacking, panorama stitching, perspective correction, color wheels, sharpening, noise reduction, metadata editing, XMP export and content-aware spot removal run entirely locally with no additional downloads or accounts. Tethered shooting (optional, in-app guided) triggers a standard Windows UAC prompt to install a camera driver (libwdi/WinUSB); without a camera or driver the app degrades to folder-watch mode and everything else works. Cloud album delivery needs a free account (2GB storage) — it is optional, and no paid content is gated inside the app. This store build does not self-update: updates are delivered through Microsoft Store.
 >
 > Test account for review (free tier, cloud features): admin@pilot.com / （填你的审核密码）
 
@@ -297,7 +301,7 @@ Bundled third-party open-source components remain under their respective license
 
 - 全部市场；商店一览只加中文 + 英文；显示名 `Lenspilot灵摄`；Identity：`8DBD4893.Lenspilot` / `CN=790EAA29-BECD-41CC-8403-19746060F17A` / 发布者显示名 `东吴摄影`。
 - 类别：照片和视频 → 实用工具 / 工具；定价免费；包含购买（非 Microsoft 商务）= 是；隐私问卷按已提交内容；年龄分级按已提交内容。
-- 首次提交（0.11.0）已通过认证上架（Store ID `9P3Q56PMRHBB`）；0.12.1 已上架。**0.13.0 为更新提交：新文案（全景拼接）+ `LensPilot_0.13.0.0_x64.msix`；按发布决定不重拍商店截图、不重制宣传片，截图沿用 0.12.1 版本。**
+- 首次提交（0.11.0）已通过认证上架（Store ID `9P3Q56PMRHBB`）；0.12.1 / 0.13.0 已上架。**0.14.0 为更新提交：新文案（编辑深度/元数据互通/输出链路）+ `LensPilot_0.14.0.0_x64.msix`；按发布决定不重拍商店截图、不重制宣传片，截图沿用 0.12.1 版本。**
 
 ## 商店图片（Partner Center 字段对应）
 
@@ -315,7 +319,7 @@ Bundled third-party open-source components remain under their respective license
 
 ## 截图（沿用 v0.12.1 重拍版：中文 / 英文各 10 张，PNG 1920×1080）
 
-> **0.13.0 不重拍截图**：继续使用 v0.12.1 的 10 张中文 + 10 张英文截图（`D:\lenspilot-release\tmp\store_shots_0121\screenshots_zh\` 与 `screenshots_en\`）。截图里没有全景面板，但已完成上架审核的其余界面与 0.13.0 一致；如以后需要展示全景，可再补拍。
+> **0.14.0 不重拍截图**：继续使用 v0.12.1 的 10 张中文 + 10 张英文截图（`D:\lenspilot-release\tmp\store_shots_0121\screenshots_zh\` 与 `screenshots_en\`）。截图里没有后续新增的面板，但已完成上架审核的其余界面与 0.14.0 一致；如以后需要展示新功能，可再补拍。
 >
 > 新截图输出：`D:\lenspilot-release\tmp\store_shots_0121\screenshots_zh\` 与 `screenshots_en\`（脚本在 `store_shots.js` 基础上扩展；**不要**沿用旧目录覆盖旧版以便对比）。
 >
