@@ -33,6 +33,8 @@ ADJ_DEFAULTS = {
     "whites": 0.0, "blacks": 0.0, "sharpness": 0.0,
     "clarity": 0.0, "texture": 0.0, "dehaze": 0.0, "vibrance": 0.0,
 }
+# 0.16.0：蒙版内曲线/色轮（与全局同协议；Amount 缩放 = 向中性收缩）
+SPECIAL_ADJ_KEYS = ("curves", "color_wheels")
 
 _SOFT_TYPES = ("luminance", "color", "sky", "subject", "background")
 _PIXEL_TYPES = _SOFT_TYPES  # 需要当前像素参与的蒙版类型
@@ -294,8 +296,111 @@ def _mask_array(h, w, m, rgb01, pil_img=None):
     return mask
 
 
+def _scale_curves(curves, amount):
+    """蒙版 Amount 缩放曲线：控制点 y 向对角线收缩（保持端点/单调性）。"""
+    out = {}
+    if not isinstance(curves, dict):
+        return out
+    amt = float(amount)
+    for ch, pts in curves.items():
+        if not isinstance(pts, list) or len(pts) < 2:
+            continue
+        npts = []
+        for p in pts:
+            if not isinstance(p, (list, tuple)) or len(p) < 2:
+                continue
+            try:
+                x, y = float(p[0]), float(p[1])
+            except (TypeError, ValueError):
+                continue
+            x = max(0.0, min(255.0, x))
+            y2 = max(0.0, min(255.0, x + (y - x) * amt))
+            npts.append([x, round(y2, 2)])
+        if len(npts) < 2:
+            continue
+        if any(abs(p[1] - p[0]) > 0.01 for p in npts):
+            out[ch] = npts
+    return out
+
+
+def _scale_color_wheels(wheels, amount):
+    """蒙版 Amount 缩放四色轮：sat/lum 乘 amount，hue 保留；全中性区丢弃。"""
+    out = {}
+    if not isinstance(wheels, dict):
+        return out
+    amt = float(amount)
+    for z in ("shadows", "midtones", "highlights", "offset"):
+        if z not in wheels:
+            continue
+        e = wheels.get(z)
+        if isinstance(e, (list, tuple)) and len(e) >= 2:
+            try:
+                hue = float(e[0])
+                sat = float(e[1]) * amt
+                lum = (float(e[2]) if len(e) > 2 else 0.0) * amt
+            except (TypeError, ValueError):
+                continue
+        elif isinstance(e, dict):
+            try:
+                hue = float(e.get("hue", 0.0))
+                sat = float(e.get("sat", 0.0)) * amt
+                lum = float(e.get("lum", 0.0)) * amt
+            except (TypeError, ValueError):
+                continue
+        else:
+            continue
+        if abs(sat) < 1e-4 and abs(lum) < 1e-4:
+            continue
+        out[z] = [round(hue, 3), round(sat, 5), round(lum, 5)]
+    return out
+
+
+def _extract_mask_adj(m, amount=None):
+    """提取并（可选）按 Amount 缩放一个蒙版的局部调整（含 curves/color_wheels）。"""
+    src = m.get("adjustments") if isinstance(m, dict) else None
+    if not isinstance(src, dict):
+        return {}
+    adj = {}
+    for k, v in src.items():
+        if k in ADJ_DEFAULTS:
+            try:
+                fv = float(v)
+            except (TypeError, ValueError):
+                continue
+            if abs(fv - ADJ_DEFAULTS[k]) > 1e-4:
+                adj[k] = fv
+        elif k == "curves" and isinstance(v, dict) and v:
+            c = _scale_curves(v, 1.0)
+            if c:
+                adj[k] = c
+        elif k == "color_wheels" and isinstance(v, dict) and v:
+            w = _scale_color_wheels(v, 1.0)
+            if w:
+                adj[k] = w
+    if not adj:
+        return {}
+    if amount is None:
+        return adj
+    amt = min(2.0, max(0.0, float(amount)))
+    if abs(amt - 1.0) <= 1e-3:
+        return adj
+    out = {}
+    for k, v in adj.items():
+        if k in ADJ_DEFAULTS:
+            out[k] = ADJ_DEFAULTS[k] + (v - ADJ_DEFAULTS[k]) * amt
+        elif k == "curves":
+            c = _scale_curves(v, amt)
+            if c:
+                out[k] = c
+        elif k == "color_wheels":
+            w = _scale_color_wheels(v, amt)
+            if w:
+                out[k] = w
+    return out
+
+
 def _apply_local_adjustments(img, adj):
-    """14 项局部调整——与全局滑杆同一套函数语义（供蒙版混合）。"""
+    """14 项局部调整 + 曲线/色轮——与全局滑杆同一套函数语义（供蒙版混合）。"""
     from PIL import ImageEnhance
 
     ev = float(adj.get("exposure", 0.0) or 0.0)
@@ -351,6 +456,16 @@ def _apply_local_adjustments(img, adj):
         v = float(adj.get(key, 0.0) or 0.0)
         if abs(v) > 1e-3:
             img = fn(img, v)
+    cv = adj.get("curves")
+    if isinstance(cv, dict) and cv:
+        img = _g.apply_curves(img, cv)
+    cw = adj.get("color_wheels")
+    if isinstance(cw, dict) and cw:
+        try:
+            from photo_s.color_wheels import apply_color_wheels
+            img = apply_color_wheels(img, cw)
+        except Exception:
+            pass
     return img
 
 
@@ -369,22 +484,13 @@ def apply_masks(img, masks):
             if not (m.get("type") in MASK_TYPES
                     or any(c.get("type") in MASK_TYPES for c in comps)):
                 continue
-            adj = {}
-            for k, v in (m.get("adjustments") or {}).items():
-                if k not in ADJ_DEFAULTS:
-                    continue
-                v = float(v)
-                if abs(v - ADJ_DEFAULTS[k]) > 1e-4:
-                    adj[k] = v
-            if not adj:
-                continue
             amt_raw = m.get("amount", 1.0)
             amount = min(2.0, max(0.0, float(1.0 if amt_raw is None else amt_raw)))
             if amount <= 1e-3:
                 continue
-            if abs(amount - 1.0) > 1e-3:
-                adj = {k: ADJ_DEFAULTS[k] + (v - ADJ_DEFAULTS[k]) * amount
-                       for k, v in adj.items()}
+            adj = _extract_mask_adj(m, amount)
+            if not adj:
+                continue
             w, h = out.size
             # 任一组件是逐像素型（亮度/颜色/天空/主体/背景）就需要当前像素做蒙版
             rgb01 = None

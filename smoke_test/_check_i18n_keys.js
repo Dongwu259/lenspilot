@@ -167,6 +167,26 @@ const keys = [
   'catMetaSection', 'catMetaTitle', 'catMetaCaption', 'catMetaCreator', 'catMetaCopyright',
   'catMetaLocation', 'catMetaSaved', 'catMetaApply', 'catMetaApplied', 'catBulkMetaHint',
   'catKwHierHint',
+  // 0.16.0 预览缓存设置
+  'previewCache', 'appPreviewCacheInfo', 'appClearPreviewTitle',
+  'appClearPreviewConfirm', 'appPreviewCacheCleared', 'appPreviewCacheClearFail',
+  // 0.16.0 蒙版曲线/色轮
+  'peMaskCurves', 'peMaskWheels',
+  // 0.16.0 Point Color
+  'pePointColorSection', 'pePcEyedrop', 'pePcAdd', 'pePcClear', 'pePcRange',
+  'pePcEmpty', 'pePcPickHint', 'pePcPickFail',
+  // 0.16.0 Guided Upright / Transform
+  'pePerspGuideV', 'pePerspGuideVTip', 'pePerspGuideH', 'pePerspGuideHTip',
+  'pePerspGuideClear', 'pePerspGuideHint', 'pePerspGuideMax',
+  'pePerspOffsetX', 'pePerspOffsetY', 'pePerspAspect',
+  // 0.16.0 HDR 全景
+  'composeTabHdrPano', 'composeHpHint', 'composeHpStepTiles', 'composeHpBracketSize',
+  'composeHpBracketNote', 'composeHpSortName', 'composeHpOutputNote', 'composeHpCandEmpty',
+  'composeHpMax105', 'composeHpInvalid', 'composeHpConfirm', 'composeHpDone',
+  'composeHpResultTitle', 'composeHpTilesBadge', 'composeHpProgressTile',
+  'composeHpProgressStitch', 'composeHpFail',
+  // 0.16.0 Phase 5 溢出提示
+  'peClipToggle', 'peClipToggleTip', 'peClipNone', 'peClipHi', 'peClipLo',
 ];
 const missing = [];
 for (const k of keys) {

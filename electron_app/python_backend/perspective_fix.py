@@ -50,23 +50,165 @@ def _num(v, default=0.0):
 
 
 def normalize_perspective(persp):
-    """白名单清洗 → dict。非 dict/缺省返回 None。"""
+    """白名单清洗 → dict。非 dict/缺省返回 None。
+    0.16.0 扩展（仅非默认时写入，旧调用返回形状保持兼容）：
+      offset_x/offset_y (-1..1 画幅比例平移)、aspect (0.5..2.0 横向拉伸)、
+      guides ([{type:"v"|"h", x1,y1,x2,y2}] 0-1 源图归一化坐标，最多 4 条)。
+    """
     if not isinstance(persp, dict):
         return None
     v = _clamp(_num(persp.get("vertical"), 0.0), -100.0, 100.0)
     h = _clamp(_num(persp.get("horizontal"), 0.0), -100.0, 100.0)
     sc = _clamp(_num(persp.get("scale"), 1.0), 0.5, 2.0)
     ac = bool(persp.get("auto_crop", True))
-    return {"vertical": round(v, 3), "horizontal": round(h, 3),
-            "scale": round(sc, 4), "auto_crop": ac}
+    out = {"vertical": round(v, 3), "horizontal": round(h, 3),
+           "scale": round(sc, 4), "auto_crop": ac}
+    ox = _clamp(_num(persp.get("offset_x"), 0.0), -1.0, 1.0)
+    oy = _clamp(_num(persp.get("offset_y"), 0.0), -1.0, 1.0)
+    aspect = _clamp(_num(persp.get("aspect"), 1.0), 0.5, 2.0)
+    if abs(ox) > 1e-6:
+        out["offset_x"] = round(ox, 4)
+    if abs(oy) > 1e-6:
+        out["offset_y"] = round(oy, 4)
+    if abs(aspect - 1.0) > 1e-4:
+        out["aspect"] = round(aspect, 4)
+    guides = []
+    raw_guides = persp.get("guides")
+    if isinstance(raw_guides, list):
+        for g in raw_guides[:4]:
+            if not isinstance(g, dict):
+                continue
+            t = str(g.get("type", "v")).strip().lower()
+            t = "h" if t in ("h", "horizontal", "horiz") else "v"
+            try:
+                x1 = _clamp(_num(g.get("x1"), 0.0), 0.0, 1.0)
+                y1 = _clamp(_num(g.get("y1"), 0.0), 0.0, 1.0)
+                x2 = _clamp(_num(g.get("x2"), 0.0), 0.0, 1.0)
+                y2 = _clamp(_num(g.get("y2"), 0.0), 0.0, 1.0)
+            except (TypeError, ValueError):
+                continue
+            if abs(x2 - x1) + abs(y2 - y1) < 0.02:
+                continue
+            guides.append({"type": t, "x1": round(x1, 5), "y1": round(y1, 5),
+                           "x2": round(x2, 5), "y2": round(y2, 5)})
+    if guides:
+        out["guides"] = guides
+    return out
 
 
 def is_perspective_active(persp):
     p = normalize_perspective(persp)
     if not p:
         return False
-    return (abs(p["vertical"]) > 0.05 or abs(p["horizontal"]) > 0.05
-            or abs(p["scale"] - 1.0) > 0.001)
+    if (abs(p["vertical"]) > 0.05 or abs(p["horizontal"]) > 0.05
+            or abs(p["scale"] - 1.0) > 0.001):
+        return True
+    if p.get("guides"):
+        return True
+    if abs(p.get("offset_x", 0.0)) > 1e-4 or abs(p.get("offset_y", 0.0)) > 1e-4:
+        return True
+    if abs(p.get("aspect", 1.0) - 1.0) > 1e-4:
+        return True
+    return False
+
+
+def _guide_homography_norm(guides):
+    """引导线约束 → 归一化坐标单应 Hn（源归一化 → 校正输出归一化）。
+
+    每条垂直引导线的源直线 l=(a,b,c) 要求校正后仍为竖直线：G=Hn⁻¹
+    （输出→源）的第二列 g_y 满足 l·g_y=0；水平线要求第一列 g_x·l=0。
+    加中心锚定（输出中心 → 源中心）与向 identity 的正则化，解 9 元加权
+    最小二乘。共线/退化/数值失败返回 None（调用方回退旧滑杆路径）。
+    """
+    rows, weights = [], []
+    for g in guides or []:
+        try:
+            x1, y1 = float(g["x1"]), float(g["y1"])
+            x2, y2 = float(g["x2"]), float(g["y2"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        l0, l1, l2 = y1 - y2, x2 - x1, x1 * y2 - x2 * y1
+        n = math.hypot(l0, l1)
+        if n < 1e-9:
+            continue
+        l0, l1, l2 = l0 / n, l1 / n, l2 / n
+        row = [0.0] * 9
+        if g.get("type") == "h":
+            row[0], row[3], row[6] = l0, l1, l2
+        else:
+            row[1], row[4], row[7] = l0, l1, l2
+        rows.append(row)
+        weights.append(3.0)
+    if not rows:
+        return None
+    # 输出中心(0.5,0.5) 映射到源中心(0.5,0.5)（软约束，避免整体漂移）
+    rows.append([0.5, 0.5, 1.0, 0.0, 0.0, 0.0, -0.25, -0.25, -0.5])
+    weights.append(0.35)
+    rows.append([0.0, 0.0, 0.0, 0.5, 0.5, 1.0, -0.25, -0.25, -0.5])
+    weights.append(0.35)
+    A = np.asarray(rows, dtype=np.float64) * np.asarray(weights, dtype=np.float64)[:, None]
+    lam = 0.01
+    h0 = np.eye(3).reshape(-1).astype(np.float64)
+    try:
+        M = A.T @ A + lam * np.eye(9)
+        h = np.linalg.solve(M, lam * h0)
+    except Exception:
+        return None
+    if not np.all(np.isfinite(h)) or abs(h[8]) < 1e-9:
+        return None
+    G = h.reshape(3, 3) / h[8]
+    try:
+        Hn = np.linalg.inv(G)
+    except Exception:
+        return None
+    if not np.all(np.isfinite(Hn)):
+        return None
+    return Hn
+
+
+def _transform_affine(w, h, scale=1.0, aspect=1.0, offset_x=0.0, offset_y=0.0):
+    """Transform：中心缩放 × 横向 aspect 拉伸 + 画幅比例平移（输出坐标系）。"""
+    cx, cy = float(w) / 2.0, float(h) / 2.0
+    sc = _clamp(_num(scale, 1.0), 0.5, 2.0)
+    asp = _clamp(_num(aspect, 1.0), 0.5, 2.0)
+    sx, sy = sc * asp, sc
+    ox = _clamp(_num(offset_x, 0.0), -1.0, 1.0) * float(w)
+    oy = _clamp(_num(offset_y, 0.0), -1.0, 1.0) * float(h)
+    return np.array([[sx, 0.0, cx * (1.0 - sx) + ox],
+                     [0.0, sy, cy * (1.0 - sy) + oy],
+                     [0.0, 0.0, 1.0]], dtype=np.float64)
+
+
+def _homography_for_persp(p, w, h, focal_mm=None):
+    """0.16.0 统一透视单应：guides（优先）或 vertical/horizontal → scale/aspect/offset。
+    无 guides 且 Transform 为默认时与旧 `_homography_for` 完全一致。"""
+    guides = p.get("guides") if isinstance(p, dict) else None
+    ox = _num((p or {}).get("offset_x"), 0.0)
+    oy = _num((p or {}).get("offset_y"), 0.0)
+    aspect = _num((p or {}).get("aspect"), 1.0)
+    if not guides and abs(ox) < 1e-9 and abs(oy) < 1e-9 and abs(aspect - 1.0) < 1e-9:
+        return _homography_for(w, h, p.get("vertical", 0.0),
+                               p.get("horizontal", 0.0),
+                               p.get("scale", 1.0), focal_mm)
+    if guides:
+        Hn = _guide_homography_norm(guides)
+        if Hn is not None:
+            D = np.array([[float(w), 0.0, 0.0],
+                          [0.0, float(h), 0.0],
+                          [0.0, 0.0, 1.0]], dtype=np.float64)
+            H_base = D @ Hn @ np.linalg.inv(D)
+        else:
+            H_base = _homography_for(w, h, p.get("vertical", 0.0),
+                                     p.get("horizontal", 0.0), 1.0, focal_mm)
+    else:
+        H_base = _homography_for(w, h, p.get("vertical", 0.0),
+                                 p.get("horizontal", 0.0), 1.0, focal_mm)
+    T = _transform_affine(w, h, p.get("scale", 1.0), aspect, ox, oy)
+    return T @ H_base
+
+
+def _h_key(H):
+    return tuple(round(float(v), 9) for v in np.asarray(H, dtype=np.float64).reshape(-1))
 
 
 def _focal_px(w, h, focal_mm):
@@ -173,6 +315,61 @@ def _auto_crop_rect_cached(w, h, vertical, horizontal, scale, focal_mm):
     return (x0, y0, x1, y1)
 
 
+@lru_cache(maxsize=256)
+def _auto_crop_rect_H_cached(w, h, hkey):
+    """任意单应 H 的最大内接矩形（全分辨率目标画布坐标 (x0,y0,x1,y1) / None）。"""
+    w, h = int(w), int(h)
+    if w < 2 or h < 2:
+        return (0, 0, max(1, w), max(1, h))
+    try:
+        import cv2
+    except Exception:
+        return None
+    H = np.asarray(hkey, dtype=np.float64).reshape(3, 3)
+    s = min(1.0, float(_CROP_MASK_MAX) / float(max(w, h)))
+    lw, lh = max(16, int(round(w * s))), max(16, int(round(h * s)))
+    sx, sy = lw / float(w), lh / float(h)
+    Ds = np.array([[sx, 0.0, 0.0], [0.0, sy, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+    try:
+        Hl = Ds @ H @ np.linalg.inv(Ds)
+    except Exception:
+        return None
+    ones = np.ones((lh, lw), dtype=np.uint8) * 255
+    try:
+        valid = cv2.warpPerspective(ones, Hl, (lw, lh), flags=cv2.INTER_NEAREST,
+                                    borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    except Exception:
+        return None
+    valid = valid > 127
+    if not valid.any():
+        return None
+    try:
+        valid = cv2.erode(valid.astype(np.uint8), np.ones((3, 3), np.uint8),
+                          iterations=1) > 0
+    except Exception:
+        pass
+    rect = _largest_rectangle(valid)
+    if rect is None:
+        return None
+    rx, ry, rw, rh = rect
+    x0 = int(round(rx / sx))
+    y0 = int(round(ry / sy))
+    x1 = int(round((rx + rw) / sx))
+    y1 = int(round((ry + rh) / sy))
+    x0 = max(0, min(w - 1, x0))
+    y0 = max(0, min(h - 1, y0))
+    x1 = max(x0 + 1, min(w, x1))
+    y1 = max(y0 + 1, min(h, y1))
+    # 安全内缩 1px（低分辨率四舍五入误差），避免露出边缘采样黑线
+    if x1 - x0 > 4:
+        x0 += 1
+        x1 -= 1
+    if y1 - y0 > 4:
+        y0 += 1
+        y1 -= 1
+    return (x0, y0, x1, y1)
+
+
 def auto_crop_rect(w, h, persp, focal_mm=None):
     p = normalize_perspective(persp)
     if not p or not is_perspective_active(p):
@@ -180,8 +377,8 @@ def auto_crop_rect(w, h, persp, focal_mm=None):
     if not p["auto_crop"]:
         return (0, 0, int(w), int(h))
     f = _clamp(_num(focal_mm, _DEFAULT_FOCAL_MM) or _DEFAULT_FOCAL_MM, 6.0, 500.0)
-    return _auto_crop_rect_cached(int(w), int(h), p["vertical"], p["horizontal"],
-                                  p["scale"], round(f, 3))
+    H = _homography_for_persp(p, int(w), int(h), round(f, 3))
+    return _auto_crop_rect_H_cached(int(w), int(h), _h_key(H))
 
 
 def apply_perspective(img, persp, focal_mm=None):
@@ -202,7 +399,7 @@ def apply_perspective(img, persp, focal_mm=None):
             f = img.info.get("lp_focal_mm")
         except Exception:
             f = None
-    H = _homography_for(w, h, p["vertical"], p["horizontal"], p["scale"], f)
+    H = _homography_for_persp(p, w, h, f)
     rect = auto_crop_rect(w, h, p, focal_mm=f)
     arr = np.asarray(img.convert("RGB"))
     try:

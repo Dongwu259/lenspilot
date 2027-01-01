@@ -20,7 +20,7 @@ const BatchFields = {
         'sharpness', 'wb_temp', 'wb_tint', 'lut_file', 'log_curve', 'denoise',
         'auto_levels', 'auto_exposure', 'grayscale', 'sepia', 'srgb', 'vibrance',
         'clarity', 'texture', 'dehaze', 'levels', 'curves', 'hsl', 'color_grading',
-        'color_wheels', 'vignette', 'grain', 'develop',
+        'color_wheels', 'point_color', 'vignette', 'grain', 'develop',
       ],
     },
     {

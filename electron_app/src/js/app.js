@@ -1405,6 +1405,8 @@ const App = {
       this.savePrefs({ wmOpacity: parseInt(v) });
     });
     document.getElementById('btn-clear-cache').addEventListener('click', () => this.clearRawCache());
+    const _pvcBtn = document.getElementById('btn-clear-preview-cache');
+    if (_pvcBtn) _pvcBtn.addEventListener('click', () => this.clearPreviewCache());
     document.getElementById('btn-clear-score-cache').addEventListener('click', () => this.clearScoreCache());
     document.getElementById('btn-clear-user-data').addEventListener('click', () => this.clearUserData());
     document.getElementById('setting-sound').addEventListener('change', e => { this.savePrefs({ sound: e.target.value }); this.flashRow(e.target); this.toast(t('settingsSoundSaved'), 'success'); });
@@ -1793,6 +1795,37 @@ const App = {
       document.getElementById('setting-cache-info').textContent =
         info.count ? t('appCacheInfo', { count: info.count, size: (info.size/1024/1024).toFixed(1) }) : t('appCacheEmpty');
     } catch(e) { document.getElementById('setting-cache-info').textContent = t('appCacheCalc'); }
+    try {
+      const st = await window.api.sendCommand('preview_cache_stats', {});
+      const el = document.getElementById('setting-preview-cache-info');
+      if (el && st && st.ok) {
+        const mb = b => ((b || 0) / 1048576).toFixed(1);
+        const o = st.other || {};
+        el.textContent = t('appPreviewCacheInfo', {
+          count: st.count || 0, preview: mb(st.bytes),
+          develop: mb(o.develop && o.develop.bytes),
+          thumbs: mb(o.thumbs && o.thumbs.bytes),
+          total: mb(st.total_bytes),
+        });
+      } else if (el) {
+        el.textContent = t('appCacheEmpty');
+      }
+    } catch(_) {
+      const el = document.getElementById('setting-preview-cache-info');
+      if (el) el.textContent = t('appCacheCalc');
+    }
+  },
+
+  async clearPreviewCache() {
+    const confirmed = await Modal.showConfirm(t('appClearPreviewTitle'),
+      t('appClearPreviewConfirm'));
+    if (!confirmed) return;
+    try {
+      const r = await window.api.sendCommand('preview_cache_clear', { scope: 'all' });
+      if (r && r.ok) this.toast(t('appPreviewCacheCleared', { count: r.deleted || 0 }), 'success');
+      else this.toast(t('appPreviewCacheClearFail'), 'error');
+      this.updateCacheInfo();
+    } catch(e) { this.toast(t('appPreviewCacheClearFail'), 'error'); }
   },
 
   // 显示安装包类型（CPU 版仅 ONNX / GPU 版可切 PyTorch）于模型状态卡与设置页。

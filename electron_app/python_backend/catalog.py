@@ -644,6 +644,11 @@ def handle_catalog_rename_photo(params):
             project_store.rename_edits(src, dst)
         except Exception:
             pass
+        try:
+            import preview_cache
+            preview_cache.rename_path(src, dst)
+        except Exception:
+            pass
         for s_src, s_dst in zip(_sidecars(src), _sidecars(dst)):
             if not os.path.isfile(s_src):
                 continue
@@ -732,6 +737,11 @@ def handle_catalog_delete_photos(params):
             try:
                 import project_store
                 project_store.delete_edits(path)
+            except Exception:
+                pass
+            try:
+                import preview_cache
+                preview_cache.delete_path(path)
             except Exception:
                 pass
             mutated.append(path)

@@ -15,7 +15,10 @@ import numpy as np
 
 from model_loader import _load_image_rgb
 import raw_develop          # RAW 原生解码（demosaic 开发段；缺失时自动回退内嵌预览）
+import preview_cache        # 0.16.0 预览缓存暂存（L2 磁盘缓存）
 from service import send_log
+
+_PV_BUCKET = 1280           # 常规预览统一渲染/暂存桶（像素段本来就在 1280 基图上做）
 
 
 def _load_edit_base(path, edits=None, max_side=None):
@@ -118,6 +121,8 @@ DEFAULT_EDITS = {
     "color_grading": None,  # 三向分级 {"shadows"/"midtones"/"highlights": [hue,sat,lum?]}；None = 关（旧路径保留）
     "color_wheels": None,   # 四色轮（0.12.0，photo_s/color_wheels.py）:
     # {"shadows"/"midtones"/"highlights"/"offset": [hue, sat, lum]}；None = 关
+    "point_color": None,    # 0.16.0 点颜色（取样色定向调整）: 字符串协议或
+    # [{"rgb":[r,g,b],"hue":-180..180,"sat":-1..1,"lum":-1..1,"range":0.02..1}]；None = 关
     "vignette": None,    # 暗角 [amount, midpoint, feather]；None = 关
     "grain": None,       # 胶片颗粒 [amount, size]；None = 关
     "masks": None,       # 局部调整蒙版（P1-3，见 local_masks.py）；None = 关
@@ -491,6 +496,17 @@ def _apply_pixel(pil_img, edits, cancel_check=None):
             img = apply_color_wheels(img, cw)
     except Exception:
         pass
+
+    # 点颜色（0.16.0）：取样色定向调整（在色轮之后，LR 2024 同类语义）
+    try:
+        pcv = edits.get("point_color")
+        if pcv:
+            from photo_s.grade import apply_point_color, parse_point_color_targets
+            targets = parse_point_color_targets(pcv)
+            if targets:
+                img = apply_point_color(img, targets)
+    except Exception:
+        pass
     _check_cancel(cancel_check)
 
     try:
@@ -716,17 +732,44 @@ def _apply_edits_preview(path, edits, max_side=800):
     色调滑杆连动时解码/几何两级命中缓存，只重算像素段；
     crop 坐标按预览比例缩放，保证预览与全尺寸结果一致。
 
-    max_side > 1280 时走“细节预览”路径：跳过缓存、按请求分辨率重新解码，
-    供编辑器 1:1 / 高倍放大检查细节；常规 800px 预览仍走缓存以保交互帧率。
+    max_side > 1280 时走“细节预览”路径：跳过内存缓存、按请求分辨率重新解码，
+    供编辑器 1:1 / 高倍放大检查细节（0.16.0 起命中 L2 磁盘缓存时可跳过）。
+    常规 800/1280 预览：L2 磁盘缓存按 1280 桶存一份，命中后按请求尺寸缩放；
+    L1 内存解码/几何缓存保持原语义（交互滑杆只重算像素段）。
     """
     try:
         max_side = max(200, min(12000, int(max_side or 800)))
     except (TypeError, ValueError):
         max_side = 800
     detail = max_side > 1280
+    kind = "detail" if detail else "preview"
+    bucket_side = max_side if detail else _PV_BUCKET
 
-    full_edits = load_edits(path)
+    saved_edits = load_edits(path)
+    full_edits = dict(saved_edits)
     full_edits.update(edits)
+    cache_edits = dict(full_edits)   # 未缩放 crop 的原始坐标（缓存键/写入用）
+
+    # ── L2 磁盘预览缓存（重构自 0.16.0：重启后/重新打开直接命中）──
+    # 仅当请求状态 == 已保存状态时查磁盘缓存（滑杆连动期间免掉每次 SQLite 查询）
+    same_state = False
+    try:
+        same_state = (preview_cache.edits_hash(cache_edits) ==
+                      preview_cache.edits_hash(saved_edits))
+    except Exception:
+        same_state = False
+    try:
+        if preview_cache.enabled() and same_state:
+            got = preview_cache.get(path, kind, bucket_side, cache_edits)
+            if got is not None:
+                url = _jpeg_bytes_to_data_url(
+                    got[0], None if detail else max_side, detail)
+                if url:
+                    return {"preview": url, "edits": dict(cache_edits),
+                            "cached": True}
+    except Exception:
+        pass
+
     mtime, size = _pv_file_fingerprint(path)
     # RAW 开发参数指纹：拖 WB/高光/曝光滑杆改变解码基线，必须使解码层失效
     dev_key = (raw_develop.dev_hash(full_edits.get("develop"))
@@ -811,17 +854,118 @@ def _apply_edits_preview(path, edits, max_side=800):
 
     # 像素段：copy 隔离缓存对象（像素操作均返回新图，copy 是防御性兜底）
     result = _apply_pixel(geom.copy(), full_edits)
+    # 仅当请求的完整参数 == 已保存状态时才写回磁盘缓存（避免滑杆中间态写盘）
+    allow_write = bool(preview_cache.enabled() and same_state)
+    cache_jpeg = None
+    cache_size = result.size
+    if allow_write and not detail:
+        try:
+            cb = io.BytesIO()
+            result.save(cb, format="JPEG", quality=86)
+            cache_jpeg = cb.getvalue()
+        except Exception:
+            cache_jpeg = None
     result.thumbnail((max_side, max_side), Image.LANCZOS)
     buf = io.BytesIO()
     result.save(buf, format="JPEG", quality=(86 if detail else 75))
-    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-    preview = "data:image/jpeg;base64," + b64
+    preview = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    if detail and allow_write and cache_jpeg is None:
+        cache_jpeg = buf.getvalue()
+        cache_size = result.size
+    if allow_write and cache_jpeg:
+        try:
+            preview_cache.put(path, kind, bucket_side, cache_edits, cache_jpeg,
+                              cache_size[0], cache_size[1])
+        except Exception:
+            pass
     if detail and detail_key is not None:
         with _pv_lock:
             _DETAIL_CACHE[detail_key] = (preview, dict(full_edits))
             while len(_DETAIL_CACHE) > _DETAIL_CACHE_MAX:
                 _DETAIL_CACHE.pop(next(iter(_DETAIL_CACHE)))
-    return {"preview": preview, "edits": full_edits}
+    return {"preview": preview, "edits": full_edits, "cached": False}
+
+
+def _jpeg_bytes_to_data_url(data, target_side, detail=False):
+    """缓存 JPEG → data URL；normal 桶（1280）可按请求 max_side 缩小后再编码。"""
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+        img = img.convert("RGB")
+        if target_side:
+            try:
+                target_side = int(target_side)
+            except (TypeError, ValueError):
+                target_side = 0
+        if target_side and max(img.size) > target_side:
+            img.thumbnail((target_side, target_side), Image.LANCZOS)
+            b = io.BytesIO()
+            img.save(b, format="JPEG", quality=(86 if detail else 75))
+            data = b.getvalue()
+        return "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")
+    except Exception:
+        return None
+
+
+def stage_render(path, kinds=("preview", "thumb")):
+    """0.16.0 预览暂存渲染：按已保存 edits 渲染 1280 基线，一次解码产出
+    preview(1280 q86) + thumb(512 q82) 的 JPEG 字节（preview_cache worker 调用）。
+    返回 [{kind, max_side, edits, jpeg, width, height}] 或 None。"""
+    if not path or not os.path.isfile(path):
+        return None
+    sig0 = _pv_file_fingerprint(path)
+    try:
+        saved_edits = load_edits(path)
+    except Exception:
+        saved_edits = {}
+    full_edits = dict(saved_edits)
+    try:
+        img, sw, sh = _load_edit_base(path, full_edits, max_side=_PV_BUCKET)
+        if img is None:
+            return None
+        scale = min(1.0, _PV_BUCKET / max(sw, sh)) if max(sw, sh) else 1.0
+        base = img
+        if scale < 1.0 and img.size != (max(1, round(sw * scale)),
+                                        max(1, round(sh * scale))):
+            base = img.resize((max(1, round(sw * scale)),
+                               max(1, round(sh * scale))), Image.LANCZOS)
+        geom_edits = dict(full_edits)
+        crop = geom_edits.get("crop")
+        if scale < 1.0 and crop and len(crop) == 4:
+            geom_edits["crop"] = [int(c * scale) for c in crop]
+        geom = _apply_geometry(base, geom_edits)
+        result = _apply_pixel(geom.copy(), geom_edits)
+    except Exception as e:
+        try:
+            send_log(f"stage_render failed ({os.path.basename(path)}): {e}", "warn")
+        except Exception:
+            pass
+        return None
+    if _pv_file_fingerprint(path) != sig0:
+        return None   # 渲染期间源文件变化 → 不写入过期像素
+    out = []
+    try:
+        if "preview" in (kinds or ()):
+            b = io.BytesIO()
+            result.save(b, format="JPEG", quality=86)
+            out.append({"kind": "preview", "max_side": _PV_BUCKET,
+                        "edits": saved_edits, "jpeg": b.getvalue(),
+                        "width": result.size[0], "height": result.size[1]})
+        if "thumb" in (kinds or ()):
+            th = result.copy()
+            th.thumbnail((512, 512), Image.LANCZOS)
+            b = io.BytesIO()
+            th.save(b, format="JPEG", quality=82)
+            out.append({"kind": "thumb", "max_side": 512,
+                        "edits": saved_edits, "jpeg": b.getvalue(),
+                        "width": th.size[0], "height": th.size[1]})
+    except Exception as e:
+        try:
+            send_log(f"stage_render encode failed: {e}", "warn")
+        except Exception:
+            pass
+        return None
+    return out
 
 
 # ── Preset card wall: one decode + geometry pass, then a tiny pixel pass per preset ──

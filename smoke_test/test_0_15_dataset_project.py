@@ -82,7 +82,7 @@ def main():
     check(os.path.isfile(a + ".edit.json") and ps.has_edits(a)
           and ps.get_raw_edits(a) == edits_a, "sidecar + 项目库双写")
     st = ps.stats()
-    check(st["exists"] and st["edit_count"] == 1 and st["schema_version"] == 1,
+    check(st["exists"] and st["edit_count"] == 1 and st["schema_version"] == 2,
           "project_status 统计", str({k: st[k] for k in ("edit_count", "schema_version", "size_bytes")}))
     # 删除 sidecar → load_edits 回退项目库
     os.remove(a + ".edit.json")

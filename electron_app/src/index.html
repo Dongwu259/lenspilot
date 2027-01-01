@@ -668,6 +668,8 @@
             </div>
           </div>
           <div id="pe-persp-grid" class="pe-persp-grid" aria-hidden="true"></div>
+          <div id="pe-clip-layer" class="hidden"><canvas id="pe-clip-canvas"></canvas></div>
+          <div id="pe-guide-layer" class="hidden"><canvas id="pe-guide-canvas"></canvas></div>
           <div id="pe-zoom-minimap" class="pe-zoom-minimap hidden" data-i18n-title="peZoomMiniTip" title="放大时显示当前视野在整张照片中的位置">
             <img id="pe-zoom-minimap-img" alt="">
             <div id="pe-zoom-minimap-rect"></div>
@@ -738,10 +740,12 @@
                 <i class="ph ph-caret-right pe-scope-caret"></i>
                 <i class="ph ph-chart-bar pe-scope-icon"></i>
                 <span class="pe-scope-name" data-i18n="peScopeHistogram">直方图</span>
+                <button id="pe-clip-toggle" class="pe-scope-btn" data-i18n-title="peClipToggleTip" title="显示高光/阴影溢出叠加（红=高光溢出，蓝=阴影溢出）"><i class="ph ph-warning-circle"></i> <span data-i18n="peClipToggle">溢出提示</span></button>
                 <span class="pe-scope-state hidden" data-scope-state="hist"></span>
               </div>
               <div class="pe-scope-body" id="pe-scope-hist-body">
                 <canvas id="pe-histogram" width="220" height="64" data-i18n-title="peHistogram" title="直方图"></canvas>
+                <div id="pe-clip-stats" class="pe-clip-stats"></div>
               </div>
             </div>
             <div class="pe-scope" id="pe-scope-wave" data-scope="wave">
@@ -853,9 +857,18 @@
                 <button id="pe-persp-reset" class="btn btn-ghost btn-sm" data-i18n="pePerspReset">重置</button>
               </span>
             </div>
+            <div class="pe-dot-row" id="pe-persp-guide-row">
+              <button id="pe-persp-guide-v" class="pe-zone" data-i18n-title="pePerspGuideVTip" title="在画面上拖拽画垂直引导线，完成后再次点击退出"><i class="ph ph-arrows-down-up"></i> <span data-i18n="pePerspGuideV">垂直引导线</span></button>
+              <button id="pe-persp-guide-h" class="pe-zone" data-i18n-title="pePerspGuideHTip" title="在画面上拖拽画水平引导线，完成后再次点击退出"><i class="ph ph-arrows-left-right"></i> <span data-i18n="pePerspGuideH">水平引导线</span></button>
+              <button id="pe-persp-guide-clear" class="pe-zone pe-curve-reset-btn" data-i18n="pePerspGuideClear">清除引导线</button>
+            </div>
+            <div class="pe-curve-hint hidden" id="pe-persp-guide-hint" data-i18n="pePerspGuideHint">在画面上拖拽绘制引导线（最多 4 条）；完成后再次点击按钮退出并应用校正</div>
             <div class="edit-slider-row"><span><i class="ph ph-arrows-down-up"></i> <span data-i18n="pePerspVertical">垂直透视</span></span><input type="range" id="pe-persp-vertical" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-persp-vertical-val">0.0°</span></div>
             <div class="edit-slider-row"><span><i class="ph ph-arrows-left-right"></i> <span data-i18n="pePerspHorizontal">水平透视</span></span><input type="range" id="pe-persp-horizontal" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-persp-horizontal-val">0.0°</span></div>
             <div class="edit-slider-row"><span><i class="ph ph-magnifying-glass-plus"></i> <span data-i18n="pePerspScale">透视缩放</span></span><input type="range" id="pe-persp-scale" min="100" max="200" value="100" step="1"><span class="edit-val" id="pe-persp-scale-val">100%</span></div>
+            <div class="edit-slider-row"><span><i class="ph ph-arrows-horizontal"></i> <span data-i18n="pePerspOffsetX">水平偏移</span></span><input type="range" id="pe-persp-offset-x" min="-50" max="50" value="0" step="1"><span class="edit-val" id="pe-persp-offset-x-val">0%</span></div>
+            <div class="edit-slider-row"><span><i class="ph ph-arrows-vertical"></i> <span data-i18n="pePerspOffsetY">垂直偏移</span></span><input type="range" id="pe-persp-offset-y" min="-50" max="50" value="0" step="1"><span class="edit-val" id="pe-persp-offset-y-val">0%</span></div>
+            <div class="edit-slider-row"><span><i class="ph ph-arrows-out-line-horizontal"></i> <span data-i18n="pePerspAspect">长宽比</span></span><input type="range" id="pe-persp-aspect" min="-30" max="30" value="0" step="1"><span class="edit-val" id="pe-persp-aspect-val">100%</span></div>
             <div id="pe-persp-info" class="pe-persp-info"></div>
           </div>
           <div class="edit-slider-row"><span><i class="ph ph-sun"></i> <span data-i18n="peExposure">曝光</span></span><input type="range" id="pe-exposure" min="-30" max="30" value="0" step="1"><span class="edit-val" id="pe-exposure-val">0.0</span></div>
@@ -982,6 +995,14 @@
               <div class="edit-slider-row"><span><i class="ph ph-drop-half"></i> <span data-i18n="peSaturation">饱和度</span></span><input type="range" id="pe-cg-sat" min="0" max="10" value="0" step="1"><span class="edit-val" id="pe-cg-sat-val">0.0</span></div>
               <div class="edit-slider-row"><span><i class="ph ph-sun"></i> <span data-i18n="peHslLum">明度</span></span><input type="range" id="pe-cg-lum" min="-10" max="10" value="0" step="1"><span class="edit-val" id="pe-cg-lum-val">0.0</span></div>
             </div>
+            <div class="pe-subsection"><i class="ph ph-target"></i> <span data-i18n="pePointColorSection">点颜色</span></div>
+            <div class="pe-dot-row" id="pe-pc-tools">
+              <input type="color" id="pe-pc-picker" value="#3e9b8f" title="选择颜色">
+              <button class="pe-zone" id="pe-pc-eyedrop" data-i18n-title="pePcPickHint" title="在预览图上点击取色"><i class="ph ph-eyedropper"></i> <span data-i18n="pePcEyedrop">取色</span></button>
+              <button class="pe-zone" id="pe-pc-add" data-i18n="pePcAdd">添加目标</button>
+              <button class="pe-zone pe-curve-reset-btn" id="pe-pc-clear" data-i18n="pePcClear">清空</button>
+            </div>
+            <div id="pe-pc-list" class="pe-pc-list"></div>
             <div class="pe-subsection"><i class="ph ph-frame-corners"></i> <span data-i18n="peCalSection">校准 (Calibration)</span></div>
             <div class="edit-slider-row"><span><i class="ph ph-moon"></i> <span data-i18n="peCalShadowsTint">阴影色调</span></span><input type="range" id="pe-cal-shadows-tint" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-cal-shadows-tint-val">0</span></div>
             <div class="edit-slider-row"><span><i class="ph ph-square-half"></i> <span data-i18n="peCalRHue">红原色·色相</span></span><input type="range" id="pe-cal-r-hue" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-cal-r-hue-val">0</span></div>
@@ -1025,6 +1046,21 @@
                 <button class="pe-zone" id="pe-mask-refine-sub" data-i18n="peMaskRefineSub" data-i18n-title="peMaskRefineSubHint" title="涂抹以从当前蒙版减去（Esc 结束）">减选</button>
               </div>
               <div id="pe-ma-sliders"></div>
+              <div class="pe-dot-row" id="pe-ma-special-row">
+                <button class="pe-zone" id="pe-ma-curve-toggle" data-i18n="peMaskCurves">曲线</button>
+                <button class="pe-zone" id="pe-ma-wheels-toggle" data-i18n="peMaskWheels">色轮</button>
+              </div>
+              <div class="hidden" id="pe-ma-curve-wrap">
+                <div class="pe-dot-row pe-curve-tabs" id="pe-ma-curve-tabs">
+                  <button class="pe-zone active" data-ch="rgb">RGB</button>
+                  <button class="pe-zone" data-ch="r">R</button>
+                  <button class="pe-zone" data-ch="g">G</button>
+                  <button class="pe-zone" data-ch="b">B</button>
+                  <button class="pe-zone pe-curve-reset-btn" id="pe-ma-curve-reset" data-i18n="peCurveReset">重置</button>
+                </div>
+                <div class="pe-curve-wrap"><canvas id="pe-ma-curve-canvas"></canvas></div>
+              </div>
+              <div class="hidden" id="pe-ma-wheels-wrap"><div class="pe-wheels" id="pe-ma-wheels"></div></div>
               <div class="pe-subsection"><i class="ph ph-layers"></i> <span data-i18n="peMaskComps">蒙版组件</span></div>
               <div class="pe-mask-list" id="pe-mc-list"></div>
               <div class="pe-dot-row" id="pe-mc-add">
@@ -1550,6 +1586,7 @@
               <button class="compose-tab active" data-tab="hdr"><i class="ph ph-stack"></i> <span data-i18n="composeTabHdr">包围曝光 HDR</span></button>
               <button class="compose-tab" data-tab="stack"><i class="ph ph-layers"></i> <span data-i18n="composeTabStack">RAW 堆栈</span></button>
               <button class="compose-tab" data-tab="pano"><i class="ph ph-panorama"></i> <span data-i18n="composeTabPano">全景拼接</span></button>
+              <button class="compose-tab" data-tab="hdrpano"><i class="ph ph-camera-plus"></i> <span data-i18n="composeTabHdrPano">HDR 全景</span></button>
             </span>
           </div>
           <div class="card-body compose-body">
@@ -1729,6 +1766,67 @@
                     <span id="compose-pano-progress-text" class="compose-progress-text"></span>
                   </div>
                   <div id="compose-pano-results" class="compose-results"></div>
+                </section>
+              </div>
+            </div>
+            <div id="compose-hdrpano-panel" class="compose-panel hidden">
+              <p class="compose-hint" data-i18n="composeHpHint">把多个机位、每个机位多张包围曝光合成一张 HDR 全景：逐机位 10-bit HDR 融合（对齐/去鬼影）→ 16-bit 全景拼接（投影/曝光匹配/裁边），输出 16-bit TIFF + JPEG + 配方，不改原图。</p>
+              <div class="compose-steps">
+                <section class="compose-step">
+                  <div class="compose-step-head"><span class="compose-step-num">1</span><span data-i18n="composeStep1">添加素材</span>
+                    <span id="compose-hp-cand-count" class="badge">0</span><span style="flex:1"></span>
+                    <button id="compose-hp-add-batch" class="btn btn-outline btn-sm"><i class="ph ph-stack"></i> <span data-i18n="composeAddBatch">当前批次</span></button>
+                    <button id="compose-hp-add-files" class="btn btn-outline btn-sm"><i class="ph ph-images"></i> <span data-i18n="composeAddFiles">选择照片</span></button>
+                    <button id="compose-hp-add-folder" class="btn btn-outline btn-sm"><i class="ph ph-folder-plus"></i> <span data-i18n="composeAddFolder">选择文件夹</span></button>
+                    <button id="compose-hp-sort-name" class="btn btn-outline btn-sm"><i class="ph ph-sort-ascending"></i> <span data-i18n="composeHpSortName">按文件名排序</span></button>
+                    <button id="compose-hp-clear" class="btn btn-ghost btn-sm"><i class="ph ph-trash"></i> <span data-i18n="composeClear">清空</span></button>
+                  </div>
+                  <div id="compose-hp-candidates" class="compose-candidates"></div>
+                </section>
+                <section class="compose-step">
+                  <div class="compose-step-head"><span class="compose-step-num">2</span><span data-i18n="composeHpStepTiles">机位分组</span></div>
+                  <div class="compose-params">
+                    <label class="compose-check"><span data-i18n="composeHpBracketSize">每机位包围张数</span>
+                      <select id="compose-hp-bracket-size" class="compose-input" style="width:72px">
+                        <option value="2">2</option><option value="3" selected>3</option><option value="4">4</option><option value="5">5</option><option value="7">7</option>
+                      </select></label>
+                    <div class="compose-note"><i class="ph ph-info"></i> <span data-i18n="composeHpBracketNote">按上面的顺序每 N 张组成一个机位（每个机位 2-7 张不同曝光），至少需要 2 个机位；请先用「按文件名排序」或上移/下移调整顺序。</span></div>
+                  </div>
+                </section>
+                <section class="compose-step">
+                  <div class="compose-step-head"><span class="compose-step-num">3</span><span data-i18n="composeStep3">合成参数</span></div>
+                  <div class="compose-modes" id="compose-hp-projections">
+                    <button class="compose-mode active" data-hpmode="auto"><i class="ph ph-magic-wand"></i><span data-i18n="composePanoProjAuto">自动</span><small data-i18n="composePanoProjAutoDesc">按视场自动选择</small></button>
+                    <button class="compose-mode" data-hpmode="cylindrical"><i class="ph ph-cylinder"></i><span data-i18n="composePanoProjCylindrical">圆柱</span><small data-i18n="composePanoProjCylindricalDesc">横向全景常用</small></button>
+                    <button class="compose-mode" data-hpmode="spherical"><i class="ph ph-globe-hemisphere-west"></i><span data-i18n="composePanoProjSpherical">球面</span><small data-i18n="composePanoProjSphericalDesc">超广角 / 多行</small></button>
+                    <button class="compose-mode" data-hpmode="perspective"><i class="ph ph-perspective"></i><span data-i18n="composePanoProjPerspective">平面</span><small data-i18n="composePanoProjPerspectiveDesc">窄视角 / 平面场景</small></button>
+                  </div>
+                  <div class="compose-params">
+                    <label class="compose-check"><input type="checkbox" id="compose-hp-align" checked> <span data-i18n="composeAlign">自动对齐（手持晃动校正）</span></label>
+                    <label class="compose-check"><input type="checkbox" id="compose-hp-deghost-chk" checked> <span data-i18n="composeDeghost">去鬼影</span>
+                      <input type="range" id="compose-hp-deghost" min="0" max="100" value="50" step="5" style="width:130px">
+                      <span id="compose-hp-deghost-val" class="edit-val">50%</span></label>
+                    <label class="compose-check"><input type="checkbox" id="compose-hp-autocrop" checked> <span data-i18n="composePanoAutoCrop">自动裁边（裁掉不规则边缘）</span></label>
+                    <label class="compose-check"><input type="checkbox" id="compose-hp-expmatch" checked> <span data-i18n="composePanoExpMatch">曝光匹配（按重叠区亮度统一各帧曝光）</span></label>
+                    <div class="compose-dest-row"><span data-i18n="composeDest">输出文件夹</span>
+                      <input type="text" id="compose-hp-dest" class="compose-input" readonly>
+                      <button id="compose-hp-dest-pick" class="btn btn-outline btn-sm" data-i18n="composeDestPick">选择…</button>
+                      <button id="compose-hp-dest-clear" class="btn btn-ghost btn-sm" data-i18n="composeDestDefault">默认</button>
+                    </div>
+                    <div class="compose-note"><i class="ph ph-info"></i> <span data-i18n="composeHpOutputNote">逐机位 10-bit HDR → 16-bit 全景 TIFF + JPEG 预览 + 配方 JSON；文件名 &lt;原名&gt;_hdr_pano，冲突自动编号，绝不覆盖。</span></div>
+                  </div>
+                </section>
+                <section class="compose-step">
+                  <div class="compose-step-head"><span class="compose-step-num">4</span><span data-i18n="composeStep4">预览与合成</span>
+                    <span style="flex:1"></span>
+                    <button id="compose-hp-start" class="btn btn-primary btn-sm" disabled><i class="ph ph-play"></i> <span data-i18n="composeStart">开始合成</span></button>
+                    <button id="compose-hp-cancel" class="btn btn-outline btn-sm hidden"><i class="ph ph-x"></i> <span data-i18n="composeCancel">取消</span></button>
+                  </div>
+                  <div id="compose-hp-progress" class="compose-progress hidden">
+                    <div class="progress-bar"><div id="compose-hp-progress-fill" class="progress-fill" style="width:0%"></div></div>
+                    <span id="compose-hp-progress-text" class="compose-progress-text"></span>
+                  </div>
+                  <div id="compose-hp-results" class="compose-results"></div>
                 </section>
               </div>
             </div>
@@ -2605,6 +2703,10 @@
             <div class="setting-row">
               <div><div class="setting-label" data-i18n="rawCache">RAW 缓存</div><div class="setting-desc" id="setting-cache-info">计算中...</div></div>
               <button id="btn-clear-cache" class="btn btn-outline btn-sm" data-i18n="psClearCache">清除缓存</button>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label" data-i18n="previewCache">预览与缩略图缓存</div><div class="setting-desc" id="setting-preview-cache-info">计算中...</div></div>
+              <button id="btn-clear-preview-cache" class="btn btn-outline btn-sm" data-i18n="psClearCache">清除缓存</button>
             </div>
             <div class="setting-row">
               <div><div class="setting-label" data-i18n="scoreCache">评分缓存</div><div class="setting-desc" data-i18n="scoreCacheDesc">清除所有已评分结果（含手动保留/剔除标记），再次打开文件夹需重新评分</div></div>

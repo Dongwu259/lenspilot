@@ -39,6 +39,14 @@ const PhotoEdit = {
   _wheels: {},           // 四色轮 {shadows/midtones/highlights/offset: [hue, sat, lum]}（0.12.0）
   _legacyColorMode: false,
   _wheelsDrawn: false,
+  _pointColors: [],      // 点颜色 [{rgb:[r,g,b], hue, sat, lum, range}]（0.16.0）
+  _pointPickMode: false, // 预览图点击取色模式
+  _guides: [],           // 引导线 [{type:'v'|'h', x1,y1,x2,y2}] 0-1 源图坐标（0.16.0）
+  _guideMode: null,      // 'v' | 'h' | null（绘制模式期间预览不应用引导线/透视）
+  _guideDraw: null,      // 拖拽中的临时引导线
+  _clipShow: false,      // 0.16.0 高光/阴影溢出叠加开关
+  _clipStats: null,      // {hi, lo, hiN, loN, n}
+  _lastScopeSample: null,
   // ── 色调曲线(点曲线)状态 ──
   _curves: {},           // {rgb|r|g|b: [[x,y],...]} 仅存非恒等通道
   _curveCh: 'rgb',
@@ -169,6 +177,7 @@ const PhotoEdit = {
       // ── 调色 (LR) ──
       vibrance: 0, wb_tint: 0, clarity: 0, texture: 0, dehaze: 0,
       levels: null, curves: null, hsl: null, color_grading: null, color_wheels: null,
+      point_color: null,
       calibration: null,
       masks: null, spots: null, redeye: null, optics: null, optics_profile: null,
       vignette: null, grain: null, rotate_deg: 0,
@@ -635,6 +644,52 @@ const PhotoEdit = {
       });
     }
 
+    // ── 0.16.0 点颜色 (Point Color) ──
+    const pcList = $('pe-pc-list');
+    if (pcList) {
+      pcList.addEventListener('input', (e) => {
+        const sl = e.target.closest('input[data-pk]');
+        if (!sl) return;
+        const idx = parseInt(sl.dataset.idx, 10);
+        const p = this._pointColors[idx];
+        if (!p) return;
+        const key = sl.dataset.pk;
+        const raw = parseInt(sl.value, 10) || 0;
+        if (key === 'hue') p.hue = Math.max(-180, Math.min(180, raw));
+        else if (key === 'sat') p.sat = Math.max(-1, Math.min(1, raw / 100));
+        else if (key === 'lum') p.lum = Math.max(-1, Math.min(1, raw / 100));
+        else if (key === 'range') p.range = Math.max(0.02, Math.min(1, raw / 100));
+        const val = sl.parentElement.querySelector('.edit-val');
+        if (val) val.textContent = key === 'hue' ? `${p.hue}°` : (key === 'range' ? p.range.toFixed(2) : p[key].toFixed(1));
+        this._schedulePreview();
+      });
+      pcList.addEventListener('click', (e) => {
+        const del = e.target.closest('[data-del]');
+        if (!del) return;
+        const idx = parseInt(del.dataset.del, 10);
+        if (idx >= 0 && idx < this._pointColors.length) {
+          this._pointColors.splice(idx, 1);
+          this._renderPointColors();
+          this._schedulePreview();
+        }
+      });
+    }
+    $('pe-pc-add')?.addEventListener('click', () => {
+      const rgb = this._pointPickerHexToRgb($('pe-pc-picker')?.value);
+      if (rgb) this._addPointColor(rgb);
+    });
+    $('pe-pc-eyedrop')?.addEventListener('click', () => {
+      this._pointPickMode = !this._pointPickMode;
+      $('pe-pc-eyedrop')?.classList.toggle('active', this._pointPickMode);
+      if (this._pointPickMode) App.toast(t('pePcPickHint'), 'info');
+    });
+    $('pe-pc-clear')?.addEventListener('click', () => {
+      if (!this._pointColors.length) return;
+      this._pointColors = [];
+      this._renderPointColors();
+      this._schedulePreview();
+    });
+
     // ── 色调曲线: 通道切换 / 重置 / 画布交互 ──
     $('pe-curve-tabs').querySelectorAll('[data-ch]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -706,6 +761,73 @@ const PhotoEdit = {
     $('pe-lr-import').addEventListener('click', () => this._importLr());
     $('pe-lr-export')?.addEventListener('click', () => this._exportLr());
     this._maskAdjBuild();
+    this._maskWheelsBuild();
+    // 0.16.0 蒙版内曲线 / 色轮
+    const mcToggle = $('pe-ma-curve-toggle'), mcWrap = $('pe-ma-curve-wrap');
+    if (mcToggle && mcWrap) {
+      mcToggle.addEventListener('click', () => {
+        const open = mcWrap.classList.contains('hidden');
+        mcWrap.classList.toggle('hidden', !open);
+        mcToggle.classList.toggle('active', open);
+        if (open) this._renderMaskCurve();
+      });
+    }
+    const mwToggle = $('pe-ma-wheels-toggle'), mwWrap = $('pe-ma-wheels-wrap');
+    if (mwToggle && mwWrap) {
+      mwToggle.addEventListener('click', () => {
+        const open = mwWrap.classList.contains('hidden');
+        mwWrap.classList.toggle('hidden', !open);
+        mwToggle.classList.toggle('active', open);
+        if (open) { this._drawMaskWheels(); this._syncMaskWheelsUI(); }
+      });
+    }
+    $('pe-ma-curve-tabs')?.querySelectorAll('[data-ch]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this._maskCurveCh = btn.dataset.ch;
+        $('pe-ma-curve-tabs').querySelectorAll('[data-ch]').forEach(b => b.classList.toggle('active', b === btn));
+        this._renderMaskCurve();
+      });
+    });
+    $('pe-ma-curve-reset')?.addEventListener('click', () => this._maskCurveReset());
+    const mcc = $('pe-ma-curve-canvas');
+    if (mcc) {
+      mcc.addEventListener('pointerdown', (e) => this._maskCurvePointerDown(e));
+      mcc.addEventListener('dblclick', (e) => this._maskCurveDblClick(e));
+    }
+    const mwEl = $('pe-ma-wheels');
+    if (mwEl) {
+      mwEl.addEventListener('pointerdown', (e) => {
+        const wrap = e.target.closest('.pe-wheel-wrap');
+        if (!wrap) return;
+        e.preventDefault();
+        const zone = wrap.dataset.mzone;
+        const move = (ev) => this._onMaskWheelPointer(zone, wrap, ev);
+        const up = () => {
+          document.removeEventListener('pointermove', move);
+          document.removeEventListener('pointerup', up);
+          document.removeEventListener('pointercancel', up);
+        };
+        move(e);
+        document.addEventListener('pointermove', move);
+        document.addEventListener('pointerup', up);
+        document.addEventListener('pointercancel', up);
+      });
+      mwEl.addEventListener('dblclick', (e) => {
+        const wrap = e.target.closest('.pe-wheel-wrap');
+        if (wrap) this._resetMaskWheel(wrap.dataset.mzone);
+      });
+      mwEl.addEventListener('click', (e) => {
+        const btn = e.target.closest('.pe-wheel-reset');
+        if (btn) this._resetMaskWheel(btn.dataset.mzone);
+      });
+      mwEl.addEventListener('input', (e) => {
+        const sl = e.target.closest('.pe-ma-wheel-lum');
+        if (!sl) return;
+        const cur = this._maskWheels()[sl.dataset.mzone] || [0, 0, 0];
+        this._setMaskWheel(sl.dataset.mzone, Number(cur[0]) || 0,
+          Number(cur[1]) || 0, (parseInt(sl.value, 10) || 0) / 100);
+      });
+    }
 
     // ── 蒙版组件组合 (P4-1) ──
     $('pe-mc-add').querySelectorAll('[data-mt]').forEach(btn => {
@@ -744,6 +866,20 @@ const PhotoEdit = {
       $('pe-hist-wrap').classList.toggle('open');
       if ($('pe-hist-wrap').classList.contains('open')) { this._histRender(); this._journalRefresh(); }
     });
+    // 0.16.0 溢出提示（clipping overlay + 直方图标记/统计）
+    try { this._clipShow = localStorage.getItem('pe_clip_show') === '1'; } catch (_) { this._clipShow = false; }
+    const clipBtn = document.getElementById('pe-clip-toggle');
+    if (clipBtn) {
+      clipBtn.classList.toggle('active', this._clipShow);
+      clipBtn.addEventListener('click', () => {
+        this._clipShow = !this._clipShow;
+        try { localStorage.setItem('pe_clip_show', this._clipShow ? '1' : '0'); } catch (_) {}
+        clipBtn.classList.toggle('active', this._clipShow);
+        const sample = this._scopeSample();
+        if (sample) this._refreshClip(sample);
+        else this._drawClipOverlay(this._lastScopeSample);
+      });
+    }
     // ── 命名版本 (P6-1) ──
     $('pe-vc-toggle').addEventListener('click', () => {
       $('pe-vc-toggle').classList.toggle('open');
@@ -794,8 +930,8 @@ const PhotoEdit = {
     });
     $('pe-straighten').addEventListener('change', () => this._onGeometryChange());
 
-    // ── 透视校准（0.12.0）──
-    ['vertical', 'horizontal', 'scale'].forEach(name => {
+    // ── 透视校准（0.12.0）+ Guided Upright / Transform（0.16.0）──
+    ['vertical', 'horizontal', 'scale', 'offset-x', 'offset-y', 'aspect'].forEach(name => {
       const el = document.getElementById(`pe-persp-${name}`);
       if (!el) return;
       el.addEventListener('input', () => {
@@ -806,6 +942,10 @@ const PhotoEdit = {
       });
       el.addEventListener('change', () => this._onPerspectiveCommit());
     });
+    $('pe-persp-guide-v')?.addEventListener('click', () => this._guideSetMode('v'));
+    $('pe-persp-guide-h')?.addEventListener('click', () => this._guideSetMode('h'));
+    $('pe-persp-guide-clear')?.addEventListener('click', () => this._guideClear());
+    $('pe-guide-layer')?.addEventListener('pointerdown', (e) => this._onGuidePointerDown(e));
     const perspAc = document.getElementById('pe-persp-autocrop');
     if (perspAc) {
       perspAc.addEventListener('change', () => {
@@ -959,6 +1099,15 @@ const PhotoEdit = {
     // ── 修改前后对比 ──
     $('pe-compare').addEventListener('click', () => this._toggleBA());
     $('pe-img-wrap').addEventListener('pointerdown', (e) => {
+      if (this._pointPickMode) {   // 0.16.0 点颜色取色
+        e.preventDefault();
+        const rgb = this._pointPickSample(e);
+        this._pointPickMode = false;
+        $('pe-pc-eyedrop')?.classList.remove('active');
+        if (!rgb) { App.toast(t('pePcPickFail'), 'warning'); return; }
+        this._addPointColor(rgb);
+        return;
+      }
       if (this._cropMode) return;  // 裁剪层在上方自行处理
       if (this._zoom) {            // 缩放模式: 拖拽平移
         e.preventDefault();
@@ -1002,11 +1151,18 @@ const PhotoEdit = {
       if (km('undo')) { e.preventDefault(); this._undo(); return; }
       if (km('redo')) { e.preventDefault(); this._redo(); return; }
       if (km('close')) {
+        if (this._guideMode) { this._guideExit(); return; }
+        if (this._pointPickMode) {
+          this._pointPickMode = false;
+          document.getElementById('pe-pc-eyedrop')?.classList.remove('active');
+          return;
+        }
         if (this._cropMode) { this._exitCrop(true); return; }
         if (this._maskMode) { this._maskExitMode(); return; }
         if (this._spotOn) { this._spotToggle(false); return; }
         this._requestClose();
       }
+      else if (e.key === 'Enter' && this._guideMode) { e.preventDefault(); this._guideExit(); }
       else if (e.key === 'Enter' && this._cropMode) { e.preventDefault(); this._applyCrop(); }
       else if (km('original') && !e.repeat) { this._holdOriginal(true); }
       else if (km('prev')) { e.preventDefault(); this._navigate(-1); }
@@ -1992,6 +2148,7 @@ const PhotoEdit = {
       e.color_grading = null;
     }
     e.curves = Object.keys(this._curves).length ? JSON.parse(JSON.stringify(this._curves)) : null;
+    e.point_color = this._pointColors.length ? JSON.parse(JSON.stringify(this._pointColors)) : null;
     e.masks = this._masks.length ? JSON.parse(JSON.stringify(this._masks)) : null;
     // ── 污点/红眼（spots 与 redeye 拆两键,mode==='redeye' 归 redeye） ──
     const spotList = this._spots.filter(s => s.mode !== 'redeye')
@@ -2064,6 +2221,9 @@ const PhotoEdit = {
     if (edits && typeof edits === 'object' &&
         ('color_wheels' in edits || 'color_grading' in edits)) {
       this._applyColorStateFromEdits(edits);
+    }
+    if (edits && typeof edits === 'object' && 'point_color' in edits) {
+      this._applyPointColorStateFromEdits(edits);
     }
     this._opticsProfile = (edits && edits.optics_profile && typeof edits.optics_profile === 'object')
       ? JSON.parse(JSON.stringify(edits.optics_profile)) : null;
@@ -2276,7 +2436,19 @@ const PhotoEdit = {
         if (sv) sv.value = Math.max(-100, Math.min(100, Math.round(Number(p.vertical) || 0)));
         if (sh) sh.value = Math.max(-100, Math.min(100, Math.round(Number(p.horizontal) || 0)));
         if (sc) sc.value = Math.max(100, Math.min(200, Math.round((Number(p.scale) || 1) * 100)));
+        const sox = document.getElementById('pe-persp-offset-x');
+        const soy = document.getElementById('pe-persp-offset-y');
+        const sas = document.getElementById('pe-persp-aspect');
+        if (sox) sox.value = Math.max(-50, Math.min(50, Math.round((Number(p.offset_x) || 0) * 100)));
+        if (soy) soy.value = Math.max(-50, Math.min(50, Math.round((Number(p.offset_y) || 0) * 100)));
+        if (sas) sas.value = Math.max(-30, Math.min(30, Math.round(((Number(p.aspect) || 1) - 1) * 100)));
         if (ac) ac.checked = p.auto_crop !== false;
+        this._guides = Array.isArray(p.guides)
+          ? JSON.parse(JSON.stringify(p.guides)).filter(g => g && (g.type === 'v' || g.type === 'h')).slice(0, 4)
+          : [];
+        this._guideMode = null;
+        this._guideDraw = null;
+        this._updateGuideLayer();
         this._geoOutDims = null;
         this._geoDimsKey = '';
         this._syncPerspUI();
@@ -2519,6 +2691,99 @@ const PhotoEdit = {
     this._schedulePreview();
   },
 
+  // ── 点颜色 (Point Color，0.16.0) ──
+  // 目标色为中心的高斯软蒙版，hue/sat/lum 偏移；协议与后端 parse_point_color_targets 一致。
+
+  _pointColorHex(rgb) {
+    const h = v => Math.max(0, Math.min(255, Math.round(Number(v) || 0))).toString(16).padStart(2, '0');
+    return '#' + h(rgb[0]) + h(rgb[1]) + h(rgb[2]);
+  },
+
+  _normPointTarget(x) {
+    if (!x) return null;
+    let rgb, hue, sat, lum, rng;
+    if (typeof x === 'string') {
+      const seg = x.split(':');
+      if (seg.length < 2) return null;
+      const c = seg[0].split(',').map(Number);
+      const s = seg[1].split(',').map(Number);
+      if (c.length < 3) return null;
+      rgb = c.slice(0, 3); hue = s[0] || 0; sat = s[1] || 0; lum = s[2] || 0;
+      rng = s.length > 3 ? s[3] : 0.1;
+    } else if (typeof x === 'object') {
+      rgb = Array.isArray(x.rgb) ? x.rgb : [x.r, x.g, x.b];
+      hue = Number(x.hue) || 0; sat = Number(x.sat) || 0; lum = Number(x.lum) || 0;
+      rng = x.range != null ? Number(x.range) : 0.1;
+    } else return null;
+    if (!Array.isArray(rgb) || rgb.length < 3 || rgb.some(v => !Number.isFinite(Number(v)))) return null;
+    return {
+      rgb: rgb.slice(0, 3).map(v => Math.max(0, Math.min(255, Math.round(Number(v))))),
+      hue: Math.max(-180, Math.min(180, hue)),
+      sat: Math.max(-1, Math.min(1, sat)),
+      lum: Math.max(-1, Math.min(1, lum)),
+      range: Math.max(0.02, Math.min(1, Number.isFinite(rng) ? rng : 0.1)),
+    };
+  },
+
+  _applyPointColorStateFromEdits(edits) {
+    const arr = (edits && Array.isArray(edits.point_color)) ? edits.point_color : [];
+    this._pointColors = arr.map(x => this._normPointTarget(x)).filter(Boolean);
+    this._pointPickMode = false;
+    this._renderPointColors();
+  },
+
+  _addPointColor(rgb) {
+    const pt = this._normPointTarget({ rgb, hue: 0, sat: 0, lum: 0, range: 0.1 });
+    if (!pt) return;
+    this._pointColors.push(pt);
+    this._renderPointColors();
+    this._schedulePreview();
+  },
+
+  _renderPointColors() {
+    const list = document.getElementById('pe-pc-list');
+    if (!list) return;
+    if (!this._pointColors.length) {
+      list.innerHTML = `<div class="pe-curve-hint">${t('pePcEmpty')}</div>`;
+      return;
+    }
+    list.innerHTML = this._pointColors.map((p, i) => {
+      const hex = this._pointColorHex(p.rgb);
+      return `<div class="pe-pc-card" data-idx="${i}">
+        <div class="pe-pc-head"><span class="pe-pc-swatch" style="background:${hex}"></span><span class="pe-pc-rgb">R${p.rgb[0]} G${p.rgb[1]} B${p.rgb[2]}</span><button class="pe-pc-del" data-del="${i}" title="✕">✕</button></div>
+        <div class="edit-slider-row"><span><i class="ph ph-paint-brush"></i> <span>${t('peHslHue')}</span></span><input type="range" data-pk="hue" data-idx="${i}" min="-180" max="180" value="${Math.round(p.hue)}" step="1"><span class="edit-val">${Math.round(p.hue)}°</span></div>
+        <div class="edit-slider-row"><span><i class="ph ph-drop-half"></i> <span>${t('peSaturation')}</span></span><input type="range" data-pk="sat" data-idx="${i}" min="-100" max="100" value="${Math.round(p.sat * 100)}" step="1"><span class="edit-val">${p.sat.toFixed(1)}</span></div>
+        <div class="edit-slider-row"><span><i class="ph ph-sun"></i> <span>${t('peHslLum')}</span></span><input type="range" data-pk="lum" data-idx="${i}" min="-100" max="100" value="${Math.round(p.lum * 100)}" step="1"><span class="edit-val">${p.lum.toFixed(1)}</span></div>
+        <div class="edit-slider-row"><span><i class="ph ph-circle-dashed"></i> <span>${t('pePcRange')}</span></span><input type="range" data-pk="range" data-idx="${i}" min="2" max="100" value="${Math.round(p.range * 100)}" step="1"><span class="edit-val">${p.range.toFixed(2)}</span></div>
+      </div>`;
+    }).join('');
+  },
+
+  _pointPickerHexToRgb(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  },
+
+  _pointPickSample(e) {
+    const img = document.getElementById('pe-preview-img');
+    if (!img || !img.naturalWidth) return null;
+    const r = img.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    const nat = img.naturalWidth / img.naturalHeight;
+    const box = r.width / r.height;
+    let cw, ch, left, top;
+    if (box > nat) {
+      ch = r.height; cw = ch * nat; left = r.left + (r.width - cw) / 2; top = r.top;
+    } else {
+      cw = r.width; ch = cw / nat; left = r.left; top = r.top + (r.height - ch) / 2;
+    }
+    const x = (e.clientX - left) / cw, y = (e.clientY - top) / ch;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+    return this._maskSampleColor(x, y);
+  },
+
   // ── 色调曲线(点曲线) ──
   // 前端 PCHIP 与后端 photo_s.grade._monotone_cubic 同构(单调性构造保证，
   // 控制点间绝不过冲)：画布上画的曲线就是导出时的真实映射。
@@ -2757,6 +3022,312 @@ const PhotoEdit = {
       </div>`).join('');
   },
 
+  // ── 0.16.0 蒙版内曲线（每蒙版独立 curves，0-255 点表） ──
+  _maskCurveCh: 'rgb',
+
+  _maskCurvePts() {
+    const m = this._masks[this._maskSel];
+    const c = m && m.adjustments && m.adjustments.curves;
+    return (c && Array.isArray(c[this._maskCurveCh]))
+      ? c[this._maskCurveCh] : [[0, 0], [255, 255]];
+  },
+
+  _maskCurveEnsure() {
+    const m = this._masks[this._maskSel];
+    if (!m) return null;
+    if (!m.adjustments) m.adjustments = {};
+    if (!m.adjustments.curves || typeof m.adjustments.curves !== 'object') m.adjustments.curves = {};
+    return m.adjustments;
+  },
+
+  _syncMaskCurves() {
+    const m = this._masks[this._maskSel];
+    if (!m || !m.adjustments || !m.adjustments.curves) { this._renderMaskCurve(); return; }
+    const cur = m.adjustments.curves;
+    Object.keys(cur).forEach(ch => {
+      const pts = cur[ch];
+      if (!Array.isArray(pts) || this._curveIdentity(pts)) delete cur[ch];
+    });
+    if (!Object.keys(cur).length) delete m.adjustments.curves;
+    this._renderMaskCurve();
+    this._schedulePreview();
+  },
+
+  _maskCurveReset() {
+    const m = this._masks[this._maskSel];
+    if (!m || !m.adjustments || !m.adjustments.curves) return;
+    delete m.adjustments.curves[this._maskCurveCh];
+    if (!Object.keys(m.adjustments.curves).length) delete m.adjustments.curves;
+    this._renderMaskCurve();
+    this._schedulePreview();
+  },
+
+  _renderMaskCurve() {
+    const cv = document.getElementById('pe-ma-curve-canvas');
+    if (!cv) return;
+    const cssW = cv.clientWidth, cssH = cv.clientHeight;
+    if (!cssW || !cssH) return;
+    const dpr = window.devicePixelRatio || 1;
+    const pw = Math.round(cssW * dpr), ph = Math.round(cssH * dpr);
+    if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+    const ctx = cv.getContext('2d');
+    const W = cv.width, H = cv.height;
+    const X = v => v / 255 * W, Y = v => H - v / 255 * H;
+    ctx.clearRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(128,128,128,.25)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 1; i < 4; i++) {
+      ctx.moveTo(X(i * 64), 0); ctx.lineTo(X(i * 64), H);
+      ctx.moveTo(0, Y(i * 64)); ctx.lineTo(W, Y(i * 64));
+    }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(128,128,128,.35)';
+    ctx.beginPath(); ctx.moveTo(0, H); ctx.lineTo(W, 0); ctx.stroke();
+    const pts = this._maskCurvePts();
+    const lut = this._curveLut(pts);
+    const color = { rgb: '#eaeaea', r: '#e5484d', g: '#30a46c', b: '#3e63dd' }[this._maskCurveCh] || '#eaeaea';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.6 * dpr;
+    ctx.beginPath();
+    for (let x = 0; x <= 255; x++) {
+      const px = X(x), py = Y(lut[x]);
+      if (x === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.strokeStyle = 'rgba(255,255,255,.85)';
+    pts.forEach(p => {
+      ctx.beginPath();
+      ctx.arc(X(p[0]), Y(p[1]), 4 * dpr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 1.2 * dpr;
+      ctx.stroke();
+    });
+  },
+
+  _maskCurveHit(px, py) {
+    const cv = document.getElementById('pe-ma-curve-canvas');
+    if (!cv) return -1;
+    const r = cv.getBoundingClientRect();
+    if (!r.width) return -1;
+    const tolX = 10 / r.width * 255, tolY = 14 / r.height * 255;
+    const pts = this._maskCurvePts();
+    for (let i = 0; i < pts.length; i++) {
+      if (Math.abs(pts[i][0] - px) <= tolX && Math.abs(pts[i][1] - py) <= tolY) return i;
+    }
+    return -1;
+  },
+
+  _maskCurvePointerDown(e) {
+    if (!this._masks[this._maskSel]) return;
+    e.preventDefault();
+    const cv = document.getElementById('pe-ma-curve-canvas');
+    const r = cv.getBoundingClientRect();
+    const toPt = (ev) => [
+      Math.max(0, Math.min(255, Math.round((ev.clientX - r.left) / r.width * 255))),
+      Math.max(0, Math.min(255, Math.round(255 - (ev.clientY - r.top) / r.height * 255))),
+    ];
+    const [px, py] = toPt(e);
+    let idx = this._maskCurveHit(px, py);
+    this._maskCurveJustAdded = -1;
+    if (idx < 0) {
+      const cur = this._maskCurvePts();
+      if (cur.length >= 12) return;
+      const lut = this._curveLut(cur);
+      const pts = cur.slice();
+      idx = pts.findIndex(p => p[0] > px);
+      if (idx < 0) idx = pts.length;
+      pts.splice(idx, 0, [px, lut[Math.max(0, Math.min(255, px))]]);
+      const adj = this._maskCurveEnsure();
+      if (!adj) return;
+      adj.curves[this._maskCurveCh] = pts;
+      this._maskCurveJustAdded = idx;
+    }
+    this._maskCurveDrag = idx;
+    try { cv.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    const move = (ev) => {
+      if (this._maskCurveDrag == null) return;
+      const [mx, my] = toPt(ev);
+      const m = this._masks[this._maskSel];
+      const pts = m && m.adjustments && m.adjustments.curves && m.adjustments.curves[this._maskCurveCh];
+      if (!pts) return;
+      const i = this._maskCurveDrag;
+      const GAP = 8;
+      let x = mx;
+      if (i === 0) x = 0;
+      else if (i === pts.length - 1) x = 255;
+      else x = Math.max(pts[i - 1][0] + GAP, Math.min(pts[i + 1][0] - GAP, x));
+      pts[i] = [x, my];
+      this._renderMaskCurve();
+      this._schedulePreview();
+    };
+    const up = () => {
+      this._maskCurveDrag = null;
+      cv.removeEventListener('pointermove', move);
+      cv.removeEventListener('pointerup', up);
+      cv.removeEventListener('pointercancel', up);
+      this._syncMaskCurves();
+    };
+    cv.addEventListener('pointermove', move);
+    cv.addEventListener('pointerup', up);
+    cv.addEventListener('pointercancel', up);
+  },
+
+  _maskCurveDblClick(e) {
+    const cv = document.getElementById('pe-ma-curve-canvas');
+    if (!cv) return;
+    const r = cv.getBoundingClientRect();
+    if (!r.width) return;
+    const px = Math.round((e.clientX - r.left) / r.width * 255);
+    const py = Math.round(255 - (e.clientY - r.top) / r.height * 255);
+    const i = this._maskCurveHit(px, py);
+    if (i === this._maskCurveJustAdded) { this._maskCurveJustAdded = -1; return; }
+    const m = this._masks[this._maskSel];
+    const cur = m && m.adjustments && m.adjustments.curves;
+    const pts = cur && cur[this._maskCurveCh];
+    if (!pts || i <= 0 || i >= pts.length - 1) return;
+    pts.splice(i, 1);
+    this._syncMaskCurves();
+  },
+
+  // ── 0.16.0 蒙版内色轮（四区，格式同全局 color_wheels） ──
+  _maskWheelsBuild() {
+    const wrap = document.getElementById('pe-ma-wheels');
+    if (!wrap || wrap.dataset.built) return;
+    wrap.dataset.built = '1';
+    const zones = [['shadows', 'peWheelShadows'], ['midtones', 'peWheelMidtones'],
+      ['highlights', 'peWheelHighlights'], ['offset', 'peWheelOffset']];
+    wrap.innerHTML = zones.map(([z, k]) => `
+      <div class="pe-wheel-card" data-mzone="${z}">
+        <div class="pe-wheel-top"><span class="pe-wheel-name" data-i18n="${k}">${t(k)}</span><button class="pe-wheel-reset" data-mzone="${z}" title="↺">↺</button></div>
+        <div class="pe-wheel-wrap" data-mzone="${z}"><canvas class="pe-wheel-canvas" id="pe-ma-wheel-canvas-${z}" width="112" height="112"></canvas><span class="pe-wheel-marker" id="pe-ma-wheel-marker-${z}"></span></div>
+        <div class="edit-slider-row pe-wheel-lum-row"><span><i class="ph ph-sun"></i> <span data-i18n="peHslLum">${t('peHslLum')}</span></span><input type="range" class="pe-ma-wheel-lum" data-mzone="${z}" min="-100" max="100" value="0" step="1"><span class="edit-val" id="pe-ma-wheel-lum-${z}-val">0.0</span></div>
+        <div class="pe-wheel-readout" id="pe-ma-wheel-readout-${z}">H 0° · S 0%</div>
+      </div>`).join('');
+  },
+
+  _drawMaskWheels() {
+    const zones = ['shadows', 'midtones', 'highlights', 'offset'];
+    const hsl2rgb = (h, s, l) => {
+      const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+      const p = 2 * l - q;
+      const f = (x) => {
+        x = ((x % 1) + 1) % 1;
+        if (x < 1 / 6) return p + (q - p) * 6 * x;
+        if (x < 1 / 2) return q;
+        if (x < 2 / 3) return p + (q - p) * (2 / 3 - x) * 6;
+        return p;
+      };
+      return [Math.round(f(h + 1 / 3) * 255), Math.round(f(h) * 255),
+        Math.round(f(h - 1 / 3) * 255)];
+    };
+    zones.forEach(z => {
+      const c = document.getElementById(`pe-ma-wheel-canvas-${z}`);
+      if (!c || c.dataset.drawn) return;
+      let ctx;
+      try { ctx = c.getContext('2d'); } catch (_) { return; }
+      if (!ctx) return;
+      const W = c.width, H = c.height;
+      let img;
+      try { img = ctx.createImageData(W, H); } catch (_) { return; }
+      const d = img.data;
+      const cx = (W - 1) / 2, cy = (H - 1) / 2;
+      const R = Math.min(cx, cy) - 1.5;
+      for (let y = 0; y < H; y++) {
+        const dy = y - cy;
+        for (let x = 0; x < W; x++) {
+          const dx = x - cx;
+          const rr = Math.hypot(dx, dy);
+          if (rr > R) continue;
+          const hue = ((Math.atan2(dy, dx) * 180 / Math.PI) + 360) % 360;
+          const sat = Math.min(1, rr / R);
+          const rgb = hsl2rgb(hue / 360, sat, 1 - sat * 0.5);
+          const i = (y * W + x) * 4;
+          d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2]; d[i + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      c.dataset.drawn = '1';
+    });
+  },
+
+  _maskWheels() {
+    const m = this._masks[this._maskSel];
+    const w = m && m.adjustments && m.adjustments.color_wheels;
+    return (w && typeof w === 'object') ? w : {};
+  },
+
+  _syncMaskWheelsUI() {
+    this._drawMaskWheels();
+    const wheels = this._maskWheels();
+    ['shadows', 'midtones', 'highlights', 'offset'].forEach(z => {
+      const st = wheels[z] || [0, 0, 0];
+      const hue = Number(st[0]) || 0;
+      const sat = Math.max(-1, Math.min(1, Number(st[1]) || 0));
+      const lum = Math.max(-1, Math.min(1, Number(st[2]) || 0));
+      const m = document.getElementById(`pe-ma-wheel-marker-${z}`);
+      if (m) {
+        const rad = hue * Math.PI / 180;
+        const rr = Math.max(0, Math.min(1, Math.abs(sat))) * 50;
+        m.style.left = (56 + Math.cos(rad) * rr).toFixed(1) + 'px';
+        m.style.top = (56 + Math.sin(rad) * rr).toFixed(1) + 'px';
+        m.style.opacity = Math.abs(sat) > 0.005 ? '1' : '0.35';
+      }
+      const sl = document.querySelector(`.pe-ma-wheel-lum[data-mzone="${z}"]`);
+      if (sl) sl.value = Math.round(lum * 100);
+      const lv = document.getElementById(`pe-ma-wheel-lum-${z}-val`);
+      if (lv) lv.textContent = lum.toFixed(1);
+      const ro = document.getElementById(`pe-ma-wheel-readout-${z}`);
+      if (ro) ro.textContent = `H ${Math.round(hue)}° · S ${Math.round(sat * 100)}% · L ${lum.toFixed(1)}`;
+    });
+  },
+
+  _setMaskWheel(zone, hue, sat, lum) {
+    const m = this._masks[this._maskSel];
+    if (!m) return;
+    if (!m.adjustments) m.adjustments = {};
+    const w = (m.adjustments.color_wheels && typeof m.adjustments.color_wheels === 'object')
+      ? m.adjustments.color_wheels : {};
+    sat = Math.max(0, Math.min(1, Number(sat) || 0));
+    lum = Math.max(-1, Math.min(1, Number(lum) || 0));
+    hue = ((Number(hue) || 0) % 360 + 360) % 360;
+    if (sat < 0.005 && Math.abs(lum) < 0.005) delete w[zone];
+    else w[zone] = [Math.round(hue * 10) / 10, Math.round(sat * 1000) / 1000,
+      Math.round(lum * 1000) / 1000];
+    if (Object.keys(w).length) m.adjustments.color_wheels = w;
+    else delete m.adjustments.color_wheels;
+    this._syncMaskWheelsUI();
+    this._schedulePreview();
+  },
+
+  _onMaskWheelPointer(zone, wrap, ev) {
+    const rect = wrap.getBoundingClientRect();
+    if (!rect.width) return;
+    const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+    const dx = ev.clientX - cx, dy = ev.clientY - cy;
+    const R = rect.width * 0.45;
+    const sat = Math.min(1, Math.max(0, Math.hypot(dx, dy) / R));
+    const hue = ((Math.atan2(dy, dx) * 180 / Math.PI) + 360) % 360;
+    const cur = this._maskWheels()[zone] || [0, 0, 0];
+    this._setMaskWheel(zone, sat < 0.005 ? (Number(cur[0]) || 0) : hue, sat, Number(cur[2]) || 0);
+  },
+
+  _resetMaskWheel(zone) {
+    const m = this._masks[this._maskSel];
+    if (!m || !m.adjustments || !m.adjustments.color_wheels) return;
+    delete m.adjustments.color_wheels[zone];
+    if (!Object.keys(m.adjustments.color_wheels).length) delete m.adjustments.color_wheels;
+    this._syncMaskWheelsUI();
+    this._schedulePreview();
+  },
+
+  _syncMaskSpecialUI() {
+    if (!this._masks[this._maskSel]) return;
+    this._renderMaskCurve();
+    this._syncMaskWheelsUI();
+  },
+
   _maskTypeLabel(type) {
     const key = 'peMask' + type.charAt(0).toUpperCase() + type.slice(1);
     return t(key) || type;
@@ -2827,6 +3398,7 @@ const PhotoEdit = {
       row.querySelector('input').value = Math.round(v * d.scale);
       row.querySelector('.edit-val').textContent = v.toFixed(1);
     });
+    this._syncMaskSpecialUI();
     this._mcSync();
   },
 
@@ -3350,8 +3922,20 @@ const PhotoEdit = {
     const horizontal = sh ? (parseInt(sh.value, 10) || 0) : 0;
     const scale = sc ? Math.max(100, Math.min(200, parseInt(sc.value, 10) || 100)) / 100 : 1;
     const auto_crop = ac ? !!ac.checked : true;
-    if (!vertical && !horizontal && Math.abs(scale - 1) < 0.001) return null;
-    return { vertical, horizontal, scale, auto_crop };
+    const ox = (parseInt(($('pe-persp-offset-x') || {}).value, 10) || 0) / 100;
+    const oy = (parseInt(($('pe-persp-offset-y') || {}).value, 10) || 0) / 100;
+    const asp = 1 + (parseInt(($('pe-persp-aspect') || {}).value, 10) || 0) / 100;
+    const guides = (Array.isArray(this._guides) && this._guides.length)
+      ? JSON.parse(JSON.stringify(this._guides)) : null;
+    if (!vertical && !horizontal && Math.abs(scale - 1) < 0.001
+        && Math.abs(ox) < 1e-4 && Math.abs(oy) < 1e-4
+        && Math.abs(asp - 1) < 1e-4 && !guides) return null;
+    const out = { vertical, horizontal, scale, auto_crop };
+    if (Math.abs(ox) >= 1e-4) out.offset_x = ox;
+    if (Math.abs(oy) >= 1e-4) out.offset_y = oy;
+    if (Math.abs(asp - 1) >= 1e-4) out.aspect = Math.round(asp * 1000) / 1000;
+    if (guides) out.guides = guides;
+    return out;
   },
 
   _perspActive() {
@@ -3370,9 +3954,15 @@ const PhotoEdit = {
     const v = parseInt(($('pe-persp-vertical') || {}).value, 10) || 0;
     const h = parseInt(($('pe-persp-horizontal') || {}).value, 10) || 0;
     const sc = parseInt(($('pe-persp-scale') || {}).value, 10) || 100;
+    const ox = parseInt(($('pe-persp-offset-x') || {}).value, 10) || 0;
+    const oy = parseInt(($('pe-persp-offset-y') || {}).value, 10) || 0;
+    const asp = parseInt(($('pe-persp-aspect') || {}).value, 10) || 0;
     const vl = $('pe-persp-vertical-val'); if (vl) vl.textContent = (v / 100 * 25).toFixed(1) + '°';
     const hl = $('pe-persp-horizontal-val'); if (hl) hl.textContent = (h / 100 * 25).toFixed(1) + '°';
     const sl = $('pe-persp-scale-val'); if (sl) sl.textContent = sc + '%';
+    const oxl = $('pe-persp-offset-x-val'); if (oxl) oxl.textContent = ox + '%';
+    const oyl = $('pe-persp-offset-y-val'); if (oyl) oyl.textContent = oy + '%';
+    const asl = $('pe-persp-aspect-val'); if (asl) asl.textContent = (100 + asp) + '%';
     this._updatePerspInfo();
   },
 
@@ -3475,8 +4065,17 @@ const PhotoEdit = {
     set('pe-persp-vertical', 0);
     set('pe-persp-horizontal', 0);
     set('pe-persp-scale', 100);
+    set('pe-persp-offset-x', 0);
+    set('pe-persp-offset-y', 0);
+    set('pe-persp-aspect', 0);
     const ac = document.getElementById('pe-persp-autocrop');
     if (ac) ac.checked = true;
+    this._guides = [];
+    this._guideMode = null;
+    this._guideDraw = null;
+    document.getElementById('pe-persp-guide-v')?.classList.remove('active');
+    document.getElementById('pe-persp-guide-h')?.classList.remove('active');
+    this._updateGuideLayer();
     if (this._edits.crop) {
       this._edits.crop = null;
       App.toast(t('peCropReset'), 'info');
@@ -3485,6 +4084,164 @@ const PhotoEdit = {
     this._syncPerspUI();
     this._refreshGeoDims();
     this._schedulePreview();
+  },
+
+  // ── 0.16.0 Guided Upright（引导线）/ Transform 交互 ──
+
+  _guideSetMode(type) {
+    if (this._guideMode === type) { this._guideExit(); return; }
+    const wasMode = !!this._guideMode;
+    this._guideMode = type;
+    this._guideDraw = null;
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    set('pe-persp-vertical', 0);
+    set('pe-persp-horizontal', 0);
+    const gv = document.getElementById('pe-persp-guide-v');
+    const gh = document.getElementById('pe-persp-guide-h');
+    if (gv) gv.classList.toggle('active', type === 'v');
+    if (gh) gh.classList.toggle('active', type === 'h');
+    const hint = document.getElementById('pe-persp-guide-hint');
+    if (hint) hint.classList.remove('hidden');
+    if (!wasMode && this._edits.crop) {
+      this._edits.crop = null;
+      App.toast(t('peCropReset'), 'info');
+    }
+    this._updateGuideLayer();
+    this._geoDimsKey = '';
+    this._syncPerspUI();
+    this._refreshGeoDims();
+    this._schedulePreview();
+  },
+
+  _guideExit() {
+    if (!this._guideMode) return;
+    this._guideMode = null;
+    this._guideDraw = null;
+    document.getElementById('pe-persp-guide-v')?.classList.remove('active');
+    document.getElementById('pe-persp-guide-h')?.classList.remove('active');
+    document.getElementById('pe-persp-guide-hint')?.classList.add('hidden');
+    this._updateGuideLayer();
+    this._geoDimsKey = '';
+    this._syncPerspUI();
+    this._refreshGeoDims();
+    this._schedulePreview();
+  },
+
+  _guideClear() {
+    if (!this._guides.length && !this._guideDraw) return;
+    this._guides = [];
+    this._guideDraw = null;
+    this._geoDimsKey = '';
+    this._drawGuides();
+    this._refreshGeoDims();
+    this._schedulePreview();
+  },
+
+  _updateGuideLayer() {
+    const layer = document.getElementById('pe-guide-layer');
+    if (!layer) return;
+    const show = !!this._guideMode;
+    layer.classList.toggle('hidden', !show);
+    layer.classList.toggle('active', show);
+    if (show) this._drawGuides();
+  },
+
+  _previewContentRect() {
+    const img = document.getElementById('pe-preview-img');
+    if (!img || !img.naturalWidth) return null;
+    const r = img.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    const nat = img.naturalWidth / img.naturalHeight;
+    const box = r.width / r.height;
+    let cw, ch, left, top;
+    if (box > nat) {
+      ch = r.height; cw = ch * nat; left = r.left + (r.width - cw) / 2; top = r.top;
+    } else {
+      cw = r.width; ch = cw / nat; left = r.left; top = r.top + (r.height - ch) / 2;
+    }
+    return { left, top, width: cw, height: ch };
+  },
+
+  _drawGuides() {
+    const layer = document.getElementById('pe-guide-layer');
+    const cv = document.getElementById('pe-guide-canvas');
+    const wrap = document.getElementById('pe-img-wrap');
+    if (!layer || !cv || !wrap || layer.classList.contains('hidden')) return;
+    const wr = wrap.getBoundingClientRect();
+    const cw = Math.max(1, Math.round(wr.width)), ch = Math.max(1, Math.round(wr.height));
+    const dpr = window.devicePixelRatio || 1;
+    const pw = Math.round(cw * dpr), ph = Math.round(ch * dpr);
+    if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, pw, ph);
+    const cont = this._previewContentRect();
+    if (!cont) return;
+    const ox = cont.left - wr.left, oy = cont.top - wr.top;
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    const lines = this._guides.slice();
+    if (this._guideDraw) lines.push(this._guideDraw);
+    lines.forEach((g) => {
+      const x1 = ox + g.x1 * cont.width, y1 = oy + g.y1 * cont.height;
+      const x2 = ox + g.x2 * cont.width, y2 = oy + g.y2 * cont.height;
+      const col = g.type === 'h' ? '#f59e0b' : '#38bdf8';
+      ctx.strokeStyle = col;
+      ctx.fillStyle = col;
+      ctx.lineWidth = 2;
+      ctx.setLineDash(g === this._guideDraw ? [6, 4] : []);
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.setLineDash([]);
+      [[x1, y1], [x2, y2]].forEach(([x, y]) => {
+        ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill();
+      });
+    });
+    ctx.restore();
+  },
+
+  _guideNormAt(e) {
+    const cont = this._previewContentRect();
+    if (!cont) return null;
+    const x = (e.clientX - cont.left) / cont.width;
+    const y = (e.clientY - cont.top) / cont.height;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+    return [x, y];
+  },
+
+  _onGuidePointerDown(e) {
+    if (!this._guideMode) return;
+    e.preventDefault();
+    const p0 = this._guideNormAt(e);
+    if (!p0) return;
+    if (this._guides.length >= 4) { App.toast(t('pePerspGuideMax'), 'warning'); return; }
+    const type = this._guideMode;
+    this._guideDraw = { type, x1: p0[0], y1: p0[1], x2: p0[0], y2: p0[1] };
+    this._drawGuides();
+    const layer = document.getElementById('pe-guide-layer');
+    if (!layer) return;
+    const move = (ev) => {
+      if (!this._guideDraw) return;
+      const p = this._guideNormAt(ev);
+      if (!p) return;
+      this._guideDraw.x2 = p[0]; this._guideDraw.y2 = p[1];
+      this._drawGuides();
+    };
+    const up = () => {
+      layer.removeEventListener('pointermove', move);
+      layer.removeEventListener('pointerup', up);
+      layer.removeEventListener('pointercancel', up);
+      const g = this._guideDraw;
+      this._guideDraw = null;
+      if (g && Math.hypot(g.x2 - g.x1, g.y2 - g.y1) >= 0.02) {
+        const r4 = v => Math.round(v * 1e4) / 1e4;
+        this._guides.push({ type: g.type, x1: r4(g.x1), y1: r4(g.y1),
+          x2: r4(g.x2), y2: r4(g.y2) });
+      }
+      this._drawGuides();
+    };
+    layer.addEventListener('pointermove', move);
+    layer.addEventListener('pointerup', up);
+    layer.addEventListener('pointercancel', up);
   },
 
   _maskDecoderEdits() {
@@ -3785,6 +4542,7 @@ const PhotoEdit = {
     this._syncToolRail('crop');
     this._cropTouched = false;
     this._initCropRect();
+    this._updateGuideLayer();
     // 透视校准/自动裁边会改变裁剪坐标空间：拉一次精确输出尺寸后重算裁剪框
     this._refreshGeoDims().then(() => {
       if (this._cropMode && !this._cropTouched) this._initCropRect();
@@ -3798,6 +4556,8 @@ const PhotoEdit = {
     document.getElementById('pe-crop-layer').classList.add('hidden');
     document.getElementById('pe-crop-bar').classList.add('hidden');
     document.getElementById('pe-crop-btn').classList.remove('pe-active');
+    if (this._guideMode) this._guideExit();
+    else this._updateGuideLayer();
     this._syncToolRail('edit');
   },
 
@@ -4112,6 +4872,7 @@ const PhotoEdit = {
     }
     document.getElementById('pe-zoom-minimap')?.classList.add('hidden');
     this._syncZoomUI();
+    if (this._clipShow) this._drawClipOverlay(this._lastScopeSample || this._scopeSample());
   },
 
   /** 1:1 based on original dimensions, capped by the detail render limit. */
@@ -4143,6 +4904,7 @@ const PhotoEdit = {
     img.style.transform = `translate(calc(-50% + ${this._panX}px), calc(-50% + ${this._panY}px))`;
     this._syncZoomUI();
     this._updateZoomMinimap();
+    this._drawClipOverlay(this._lastScopeSample || this._scopeSample());
     this._scheduleTile();
   },
 
@@ -4300,12 +5062,74 @@ const PhotoEdit = {
   _renderScopes() {
     const sample = this._scopeSample();
     if (!sample) return;
+    this._refreshClip(sample);
     this._scopeDefs.forEach(def => this._renderScopeKind(def.kind, sample));
   },
 
   _renderScope(kind) {
     const sample = this._scopeSample();
-    if (sample) this._renderScopeKind(kind, sample);
+    if (sample) { this._refreshClip(sample); this._renderScopeKind(kind, sample); }
+  },
+
+  // ── 0.16.0 高光/阴影溢出统计 + 叠加（clipping） ──
+  _refreshClip(sample) {
+    if (!sample || !sample.data) return;
+    this._lastScopeSample = sample;
+    const d = sample.data;
+    const n = sample.w * sample.h;
+    let hi = 0, lo = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      if (mx >= 250) hi++;
+      if (mn <= 5) lo++;
+    }
+    const pct = v => n ? (v * 100 / n) : 0;
+    this._clipStats = { hi: pct(hi), lo: pct(lo), hiN: hi, loN: lo, n };
+    const el = document.getElementById('pe-clip-stats');
+    if (el) {
+      if (!n || (hi === 0 && lo === 0)) el.textContent = t('peClipNone');
+      else el.innerHTML = `<span class="clip-hi">${t('peClipHi', { v: pct(hi).toFixed(1) })}</span> · <span class="clip-lo">${t('peClipLo', { v: pct(lo).toFixed(1) })}</span>`;
+    }
+    this._drawClipOverlay(sample);
+  },
+
+  _drawClipOverlay(sample) {
+    const layer = document.getElementById('pe-clip-layer');
+    const cv = document.getElementById('pe-clip-canvas');
+    const wrap = document.getElementById('pe-img-wrap');
+    if (!layer || !cv || !wrap) return;
+    const show = !!this._clipShow && !!sample && !!sample.data;
+    layer.classList.toggle('hidden', !show);
+    if (!show) return;
+    const cont = this._previewContentRect();
+    if (!cont) { layer.classList.add('hidden'); return; }
+    const wr = wrap.getBoundingClientRect();
+    const cw = Math.max(1, Math.round(wr.width)), ch = Math.max(1, Math.round(wr.height));
+    const dpr = window.devicePixelRatio || 1;
+    const pw = Math.round(cw * dpr), ph = Math.round(ch * dpr);
+    if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, pw, ph);
+    const { w, h, data } = sample;
+    const tmp = this._clipTmp || (this._clipTmp = document.createElement('canvas'));
+    tmp.width = w; tmp.height = h;
+    const tctx = tmp.getContext('2d');
+    const img = tctx.createImageData(w, h);
+    const out = img.data;
+    for (let i = 0, j = 0; i < data.length; i += 4, j += 4) {
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      if (mx >= 250) { out[j] = 255; out[j + 1] = 56; out[j + 2] = 56; out[j + 3] = 165; }
+      else if (mn <= 5) { out[j] = 64; out[j + 1] = 128; out[j + 2] = 255; out[j + 3] = 165; }
+    }
+    tctx.putImageData(img, 0, 0);
+    const ox = (cont.left - wr.left) * dpr, oy = (cont.top - wr.top) * dpr;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tmp, ox, oy, cont.width * dpr, cont.height * dpr);
   },
 
   _renderScopeKind(kind, sample) {
@@ -4357,6 +5181,19 @@ const PhotoEdit = {
     draw(b, 'rgba(62,99,221,.13)', 'rgba(112,150,255,.85)');
     draw(l, 'rgba(255,255,255,.05)', 'rgba(255,255,255,.5)');
     ctx.globalCompositeOperation = 'source-over';
+    // 0.16.0 溢出标记：左蓝三角 = 阴影溢出，右红三角 = 高光溢出
+    const cs = this._clipStats;
+    if (cs && cs.n) {
+      const m = Math.max(7, Math.round(9 * dpr));
+      if (cs.loN > 0) {
+        ctx.fillStyle = 'rgba(96,165,250,.95)';
+        ctx.beginPath(); ctx.moveTo(0, H); ctx.lineTo(m, H); ctx.lineTo(0, H - m); ctx.closePath(); ctx.fill();
+      }
+      if (cs.hiN > 0) {
+        ctx.fillStyle = 'rgba(248,113,113,.95)';
+        ctx.beginPath(); ctx.moveTo(W, H); ctx.lineTo(W - m, H); ctx.lineTo(W, H - m); ctx.closePath(); ctx.fill();
+      }
+    }
   },
 
   // 波形图: 横轴=画面 x, 纵轴=亮度; 密度对数映射
@@ -4769,9 +5606,12 @@ const PhotoEdit = {
     this._lastPreviewMaxSide = maxSide;
     const bar = document.getElementById('pe-zoom-bar');
     if (bar) bar.classList.toggle('loading', maxSide > 800);
+    const previewEdits = this._readEdits();
+    // 0.16.0 引导线绘制中：预览显示未透视/未裁剪的基础画面，坐标与源图一致
+    if (this._guideMode) { previewEdits.perspective = null; previewEdits.crop = null; }
     try {
       const r = await window.api.sendCommand('apply_edits', {
-        path: reqPath, edits: this._readEdits(), preview: true, preview_max_side: maxSide,
+        path: reqPath, edits: previewEdits, preview: true, preview_max_side: maxSide,
       });
       if (reqPath === this._path && token === this._previewToken && !this._previewPending && r && r.preview) {
         const img = document.getElementById('pe-preview-img');
@@ -5642,6 +6482,20 @@ const PhotoEdit = {
             contrast: r3((v.contrast || 0) * amt),
           };
         }
+        return;
+      }
+      if (k === 'point_color' && Array.isArray(v)) {
+        const pcs = [];
+        v.forEach((it) => {
+          const pt = this._normPointTarget(it);
+          if (!pt) return;
+          const hue = r3(pt.hue * amt);
+          const sat = r3(pt.sat * amt), lum = r3(pt.lum * amt);
+          if (Math.abs(hue) > 1e-3 || Math.abs(sat) > 1e-3 || Math.abs(lum) > 1e-3) {
+            pcs.push({ rgb: pt.rgb, hue, sat, lum, range: pt.range });
+          }
+        });
+        if (pcs.length) out[k] = pcs;
         return;
       }
       if (k === 'masks' && Array.isArray(v)) {

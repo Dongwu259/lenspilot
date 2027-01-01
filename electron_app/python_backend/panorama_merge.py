@@ -273,6 +273,15 @@ def _full_dims(path):
             return (int(im.size[0]), int(im.size[1]))
     except Exception:
         pass
+    if os.path.splitext(path)[1].lower() in (".tif", ".tiff"):
+        try:
+            import tifffile
+            with tifffile.TiffFile(path) as tf:
+                shape = tf.pages[0].shape
+                if len(shape) >= 2:
+                    return (int(shape[1]), int(shape[0]))
+        except Exception:
+            pass
     d = raw_develop.raw_dimensions(path)
     if d:
         return (int(d[0]), int(d[1]))
@@ -282,6 +291,18 @@ def _full_dims(path):
 def _load_preview_linear(path, max_side, cancel_check=None):
     """返回 (linear float32 preview [0..1], full_w, full_h)。"""
     _check_cancel(cancel_check)
+    if os.path.splitext(path)[1].lower() in (".tif", ".tiff"):
+        # 0.16.0：16-bit TIFF（HDR 全景的 HDR 中间片）走 16-bit 线性解码
+        arr16, meta = raw_develop.load_linear(path, cancel_check=cancel_check)
+        if arr16 is None:
+            if meta == "cancelled":
+                raise PanoramaError("已取消", "cancelled")
+            raise PanoramaError(
+                f"无法读取 {os.path.basename(path)}: {meta}", "decode_failed")
+        full_h, full_w = int(arr16.shape[0]), int(arr16.shape[1])
+        lin = arr16.astype(np.float32) / 65535.0
+        lin = _downscale_linear(lin, max_side)
+        return lin.astype(np.float32), int(full_w), int(full_h)
     if _is_raw(path):
         try:
             arr, meta = raw_develop.decode_linear(path, cancel_check=cancel_check,

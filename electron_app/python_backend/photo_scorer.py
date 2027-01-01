@@ -920,6 +920,21 @@ def handle_get_thumbnail(params):
     if not path or not os.path.exists(path):
         return {"thumb_path": ""}
     try:
+        # 0.16.0：已编辑照片优先返回 edit-aware 预览缓存 thumb
+        try:
+            import preview_cache
+            tp = preview_cache.thumb_file(path)
+            if tp:
+                return {"thumb_path": tp}
+            if preview_cache.enabled():
+                try:
+                    import editor_render
+                    if editor_render.load_edits(path):
+                        preview_cache.stage(path, kinds=("thumb",), delay=0.2)
+                except Exception:
+                    pass
+        except Exception:
+            pass
         thumb_path = cached_thumbnail(path)
         if not thumb_path:
             img = _load_image_rgb(path)
@@ -1927,7 +1942,20 @@ def handle_get_thumbnails(params):
         try:
             if not os.path.exists(p):
                 continue
-            tp = cached_thumbnail(p)
+            # 0.16.0：已编辑且已暂存 → 返回 edit-aware 缩略图；未暂存则排队暂存，
+            # 先回退原图缩略图（下次刷新即显示编辑后版本）。
+            tp = ""
+            try:
+                import preview_cache
+                tp = preview_cache.thumb_file(p)
+                if not tp and preview_cache.enabled():
+                    import editor_render
+                    if editor_render.load_edits(p):
+                        preview_cache.stage(p, kinds=("thumb",), delay=0.2)
+            except Exception:
+                tp = ""
+            if not tp:
+                tp = cached_thumbnail(p)
             if not tp:
                 img = _load_image_rgb(p)
                 if img:

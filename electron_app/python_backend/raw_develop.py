@@ -419,10 +419,14 @@ def develop_raw(path, dev=None, max_side=None, cancel_check=None):
     meta = {"cache": "miss", "width": fw, "height": fh}
 
     bucket = "pv" if (max_side and max_side <= _PREVIEW_BUCKET_MAX) else "full"
+    try:
+        mtime_ns = int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9)))
+    except Exception:
+        mtime_ns = 0
     cache_path = os.path.join(
         _cache_dir(),
         f"{hashlib.md5(os.path.abspath(path).encode('utf-8')).hexdigest()[:16]}"
-        f"_{st.st_size}_{DEV_VERSION}_{_hash_dev(dev)}_{bucket}.jpg")
+        f"_{st.st_size}_{mtime_ns}_{DEV_VERSION}_{_hash_dev(dev)}_{bucket}.jpg")
     if os.path.isfile(cache_path):
         try:
             img = Image.open(cache_path)
@@ -590,6 +594,28 @@ def load_linear(path, cancel_check=None):
         return None, f"RAW 线性解码失败: {meta}"
     if cancel_check is not None and cancel_check():
         return None, "cancelled"
+    # 0.16.0：16-bit TIFF 输入（HDR 全景中间片等）保留 16-bit 精度反 sRGB
+    if ext in (".tif", ".tiff"):
+        try:
+            import tifffile
+            arr = tifffile.imread(path)
+            if arr.ndim == 2:
+                arr = np.repeat(arr[..., None], 3, axis=2)
+            if arr.ndim == 3 and arr.shape[2] >= 3:
+                a = arr[..., :3]
+                if a.dtype == np.uint16:
+                    disp = a.astype(np.float32) / 65535.0
+                elif np.issubdtype(a.dtype, np.floating):
+                    disp = np.clip(a.astype(np.float32), 0.0, 1.0)
+                else:
+                    disp = a.astype(np.float32) / 255.0
+                lin = srgb_to_linear(disp)
+                arr16 = np.clip(np.rint(lin * 65535.0), 0, 65535).astype(np.uint16)
+                h, w = arr16.shape[:2]
+                return np.ascontiguousarray(arr16), {
+                    "width": w, "height": h, "raw": False, "exif": b""}
+        except Exception:
+            pass  # 读不了再走 PIL 回退
     try:
         img, exif = _pil_load_rgb(path)
         arr8 = np.asarray(img, dtype=np.uint8)
@@ -765,3 +791,31 @@ def clear_dev_cache(path=None):
             except OSError:
                 pass
     return n
+
+
+def cache_stats():
+    """开发缓存统计（0.16.0：设置页缓存管理汇总用）。"""
+    out = {"dir": "", "count": 0, "bytes": 0, "cap_bytes": _CACHE_MAX_BYTES}
+    try:
+        d = _cache_dir()
+        out["dir"] = d
+        for fn in os.listdir(d):
+            fp = os.path.join(d, fn)
+            try:
+                if os.path.isfile(fp):
+                    out["count"] += 1
+                    out["bytes"] += os.path.getsize(fp)
+            except OSError:
+                pass
+    except Exception:
+        pass
+    return out
+
+
+def clear_cache(path=None):
+    """清开发缓存（同 clear_dev_cache，额外返回释放字节数）。"""
+    info = cache_stats()
+    before = info["bytes"]
+    n = clear_dev_cache(path)
+    after = cache_stats()["bytes"]
+    return {"deleted": n, "freed_bytes": max(0, before - after), "dir": info["dir"]}

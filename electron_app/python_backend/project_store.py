@@ -9,7 +9,8 @@
   - 读取：`editor_render.load_edits` 优先 sidecar（可随照片移动/备份），
     缺失或损坏时回退项目库；`has_edits` 同理。
   - 目录改名/删除：`catalog.py` 同步迁移/删除项目库对应行。
-  - 预览缓存暂存（缩略图/渲染缓存）留待下一版本，本版 schema 不建缓存表。
+  - 0.16.0：schema v2 新增 `previews` 表（预览缓存索引，JPEG 实体在
+    <userData>/preview_cache/<project_uid>/ 下，见 preview_cache.py）。
 
 命令（后端内部能力，不在 WebUI 暴露）：
   project_status  查询项目库路径/行数/更新时间
@@ -21,16 +22,18 @@ import os
 import sqlite3
 import threading
 import time
+import uuid
 
 import command_registry
 from command_registry import command
 from service import send_log
 from utils import get_user_data_dir
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 PROJECT_FILENAME = "project.lpcat"
 _lock = threading.Lock()
 _ready = set()      # 已初始化过的 db path
+_uid_cache = {}     # db path -> project_uid
 
 
 def project_path():
@@ -79,14 +82,42 @@ def _ensure(conn, p):
                 updated_at INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_edits_updated ON edits(updated_at);
+            CREATE TABLE IF NOT EXISTS previews (
+                key TEXT PRIMARY KEY,
+                path TEXT NOT NULL COLLATE NOCASE,
+                kind TEXT NOT NULL,
+                max_side INTEGER NOT NULL,
+                edits_hash TEXT NOT NULL,
+                dev_hash TEXT NOT NULL DEFAULT '',
+                src_mtime INTEGER NOT NULL,
+                src_size INTEGER NOT NULL,
+                width INTEGER,
+                height INTEGER,
+                bytes INTEGER NOT NULL,
+                blob TEXT NOT NULL,
+                render_ver INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                last_used_at INTEGER NOT NULL,
+                hits INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_previews_path ON previews(path);
+            CREATE INDEX IF NOT EXISTS idx_previews_lru ON previews(last_used_at);
         """)
         now = str(int(time.time()))
-        for k, v in (("schema_version", str(SCHEMA_VERSION)),
-                     ("created_at", now), ("updated_at", now),
+        for k, v in (("created_at", now), ("updated_at", now),
                      ("app_schema", "lenspilot.project.v1")):
             conn.execute("INSERT OR IGNORE INTO meta(key,value) VALUES(?,?)", (k, v))
+        if not _get_meta(conn, "project_uid"):
+            _set_meta(conn, "project_uid", uuid.uuid4().hex)
+        try:
+            old_ver = int(_get_meta(conn, "schema_version", "1") or 1)
+        except (TypeError, ValueError):
+            old_ver = 1
+        if old_ver < SCHEMA_VERSION:
+            _set_meta(conn, "schema_version", SCHEMA_VERSION)
         conn.commit()
         _ready.add(p)
+        _uid_cache[p] = _get_meta(conn, "project_uid", "") or ""
     except Exception:
         try:
             conn.rollback()
@@ -104,6 +135,32 @@ def _set_meta(conn, key, value):
 def _get_meta(conn, key, default=None):
     row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
     return row["value"] if row else default
+
+
+def connect():
+    """打开（并在需要时迁移）当前项目库连接；调用方负责 close()。"""
+    return _connect()
+
+
+def project_uid():
+    """项目库唯一 ID（缓存目录命名空间）；库不可用时回退 'default'。"""
+    p = project_path()
+    if p in _uid_cache:
+        return _uid_cache[p] or "default"
+    if not os.path.isfile(p):
+        return "default"
+    try:
+        conn = _connect(p)
+        try:
+            uid = _get_meta(conn, "project_uid", "") or ""
+        finally:
+            conn.close()
+        if uid:
+            _uid_cache[p] = uid
+            return uid
+    except Exception:
+        pass
+    return "default"
 
 
 # ── 编辑数据 CRUD ────────────────────────────────────────────────────────────
@@ -268,6 +325,7 @@ def stats():
         "path": dbp, "filename": os.path.basename(dbp), "exists": os.path.isfile(dbp),
         "schema_version": SCHEMA_VERSION, "edit_count": 0,
         "created_at": None, "updated_at": None, "size_bytes": 0,
+        "project_uid": project_uid() if os.path.isfile(dbp) else None,
     }
     if not out["exists"]:
         return out

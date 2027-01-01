@@ -33,6 +33,7 @@ from editor_render import (  # noqa: F401
     _pv_file_fingerprint, _pv_geom_key, _load_edit_base,
 )
 import raw_develop  # noqa: F401 — RAW 原生解码（开发段/尺寸/16-bit）
+import preview_cache  # 0.16.0 预览缓存暂存
 from editor_info import _detect_color_space, _extract_exif  # noqa: F401
 
 # Batch cancellation: IPC handlers run in a thread pool, so a cancel command can
@@ -293,6 +294,11 @@ def handle_save_edits(params):
     ok = save_edits(path, edits)
     if ok:
         _journal("save", path, edits=edits)
+        # 0.16.0：保存后异步暂存预览缓存（延迟合并连续自动保存，不阻塞 IPC）
+        try:
+            preview_cache.stage(path, delay=1.2)
+        except Exception:
+            pass
         try:  # 记忆层落定（数据飞轮闭环, best-effort 绝不影响保存）
             from edit_memory import (enabled as mem_enabled, load as mem_load,
                                      latest_suggested, settle as mem_settle)
@@ -340,10 +346,21 @@ def handle_reset_edits(params):
         except Exception:
             pass
         _journal("reset", path)
-        # Clean up edited thumbnails
-        tp = _thumb_path(path)
-        if os.path.exists(tp):
-            os.remove(tp)
+        # Clean up edited thumbnails + preview cache
+        try:
+            tp = _thumb_path(path)
+            if os.path.exists(tp):
+                os.remove(tp)
+        except Exception:
+            pass
+        try:
+            preview_cache.delete_path(path)
+        except Exception:
+            pass
+        try:
+            invalidate_thumbnail(path)   # 清掉可能残留的编辑后缩略图，回原图
+        except Exception:
+            pass
         return {"ok": True}
     except Exception as e:
         return {"error": str(e)}
@@ -361,7 +378,7 @@ _BATCH_FIELD_GROUPS = {
         "sharpness", "wb_temp", "wb_tint", "lut_file", "log_curve", "denoise",
         "auto_levels", "auto_exposure", "grayscale", "sepia", "srgb", "vibrance",
         "clarity", "texture", "dehaze", "levels", "curves", "hsl",
-        "color_grading", "color_wheels", "vignette", "grain", "develop",
+        "color_grading", "color_wheels", "point_color", "vignette", "grain", "develop",
     },
     "geometry": {
         "rotation", "flip_h", "flip_v", "crop", "rotate_deg",
@@ -454,9 +471,10 @@ def handle_batch_apply_edits(params):
                     mem_settle(p, full_edits, stats=None, entries=mem_entries)
                 except Exception:
                     pass
-            # 刷新缩略图缓存
+            # 刷新缩略图缓存（0.16.0：写编辑后 thumb 到 previews 内容寻址缓存）
             try:
-                make_thumbnail(out, p)
+                invalidate_thumbnail(p)
+                preview_cache.put_image(out, p, "thumb", 512, full_edits)
             except Exception:
                 pass
             processed += 1
@@ -607,7 +625,8 @@ def handle_batch_apply_preset(params):
                 except Exception:
                     pass
             try:
-                make_thumbnail(out, p)
+                invalidate_thumbnail(p)
+                preview_cache.put_image(out, p, "thumb", 512, merged)
             except Exception:
                 pass
             processed += 1
@@ -956,7 +975,7 @@ def handle_batch_auto_tone(params):
                         img, target,
                         cancel_check=lambda: _batch_is_cancelled(task_id))
                     invalidate_thumbnail(p)   # 否则 make_thumbnail 直接复用旧图
-                    make_thumbnail(out, p)
+                    preview_cache.put_image(out, p, "thumb", 512, target)
             except OperationCancelled:
                 raise
             except Exception:

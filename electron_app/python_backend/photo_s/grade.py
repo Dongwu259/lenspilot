@@ -544,6 +544,61 @@ def _parse_point_color(s: str) -> list:
     return targets
 
 
+def parse_point_color_targets(value):
+    """0.16.0：edits['point_color'] → targets 列表（支持字符串/对象数组）。
+
+    - 字符串：CLI 协议 ``"r,g,b:hue,sat,lum[,range];..."``（_parse_point_color）
+    - 对象数组（编辑器 UI 协议）：
+      ``[{"rgb": [r,g,b], "hue": -180..180, "sat": -1..1, "lum": -1..1, "range": 0.02..1}]``
+      也接受 {"r","g","b"} 平铺键、tuple 或字符串混合项。
+    非法项静默跳过；整表异常返回 []。
+    """
+    if not value:
+        return []
+    targets = []
+    try:
+        if isinstance(value, str):
+            return _parse_point_color(value)
+        if not isinstance(value, (list, tuple)):
+            return []
+        for item in value:
+            if isinstance(item, str):
+                try:
+                    targets.extend(_parse_point_color(item))
+                except ValueError:
+                    continue
+                continue
+            if isinstance(item, dict):
+                rgb = item.get("rgb")
+                if isinstance(rgb, (list, tuple)) and len(rgb) >= 3:
+                    rv, gv, bv = rgb[0], rgb[1], rgb[2]
+                else:
+                    rv, gv, bv = item.get("r"), item.get("g"), item.get("b")
+                try:
+                    r = max(0, min(255, int(round(float(rv)))))
+                    g = max(0, min(255, int(round(float(gv)))))
+                    b = max(0, min(255, int(round(float(bv)))))
+                    hue = float(item.get("hue", 0.0) or 0.0)
+                    sat = float(item.get("sat", 0.0) or 0.0)
+                    lum = float(item.get("lum", 0.0) or 0.0)
+                    rng = float(item.get("range", 0.1) or 0.1)
+                except (TypeError, ValueError):
+                    continue
+            elif isinstance(item, (list, tuple)) and len(item) >= 7:
+                try:
+                    r, g, b = [max(0, min(255, int(round(float(x))))) for x in item[:3]]
+                    hue, sat, lum, rng = [float(x) for x in item[3:7]]
+                except (TypeError, ValueError):
+                    continue
+            else:
+                continue
+            rng = max(0.02, min(1.0, rng))
+            targets.append((r, g, b, hue, sat, lum, rng))
+    except Exception:
+        return []
+    return targets
+
+
 def _point_color_mask(hue_deg, sat, val, r, g, b, rng):
     """Gaussian soft mask around a sampled color (HSV distance)."""
     import colorsys

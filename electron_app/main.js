@@ -512,6 +512,9 @@ const ALLOWED_COMMANDS = new Set([
   'list_camera_profiles', 'import_camera_profile', 'delete_camera_profile',  // 0.15.0 DCP 相机配置
   'list_lens_profiles', 'import_lens_profile', 'delete_lens_profile', 'match_lens_profile',  // 0.15.0 镜头档案
   'project_status', 'project_sync', 'export_annotation_dataset',  // 0.15.0 中央项目库/标记数据集（后端能力，无 WebUI）
+  'preview_cache_stats', 'preview_cache_clear', 'preview_cache_stage',  // 0.16.0 预览缓存暂存
+  'detect_hdr_panorama_groups', 'merge_hdr_panorama',  // 0.16.0 HDR 全景
+  'project_export_package', 'project_import_package',  // 0.16.0 .lpcat 打包导出/导入（后端能力）
 
   // ── DAM Catalog (0.10.0) ──
   'catalog_add_root', 'catalog_rescan_root', 'catalog_cancel_import',

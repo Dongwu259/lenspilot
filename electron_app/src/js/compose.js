@@ -38,6 +38,13 @@ const ComposePage = {
   _panoPreviewBusy: false,
   _panoActiveTask: '',
   _panoThumbsLoading: false,
+  // ── HDR 全景（0.16.0）──
+  hpCandidates: [],       // [{path, name, thumb}]
+  hpProjection: 'auto',
+  _hpDest: '',
+  _hpBusy: false,
+  _hpActiveTask: '',
+  _hpThumbsLoading: false,
 
   onPageEnter() {
     this._bind();
@@ -53,6 +60,9 @@ const ComposePage = {
     this._renderPanoGroups();
     this._syncPanoParamsUI();
     this._updatePanoUI();
+    this._renderHpCandidates();
+    this._syncHpParamsUI();
+    this._updateHpUI();
   },
 
   _$(id) { return document.getElementById(id); },
@@ -78,7 +88,7 @@ const ComposePage = {
         this._tab = tab;
         document.querySelectorAll('#compose-tabs .compose-tab')
           .forEach(b => b.classList.toggle('active', b === btn));
-        ['hdr', 'stack', 'pano'].forEach(t => {
+        ['hdr', 'stack', 'pano', 'hdrpano'].forEach(t => {
           const panel = $(`compose-${t}-panel`);
           if (panel) panel.classList.toggle('hidden', t !== tab);
         });
@@ -240,11 +250,62 @@ const ComposePage = {
         if (Number.isFinite(gi)) this.panoUseGroup(gi);
       });
     }
+    // ── HDR 全景（0.16.0）──
+    const hps = id => document.getElementById(id);
+    hps('compose-hp-add-batch')?.addEventListener('click', () => this.hpAddBatch());
+    hps('compose-hp-add-files')?.addEventListener('click', () => this.hpPickFiles());
+    hps('compose-hp-add-folder')?.addEventListener('click', () => this.hpPickFolder());
+    hps('compose-hp-sort-name')?.addEventListener('click', () => this.hpSortName());
+    hps('compose-hp-clear')?.addEventListener('click', () => this.hpClear());
+    hps('compose-hp-start')?.addEventListener('click', () => this.hpStart());
+    hps('compose-hp-cancel')?.addEventListener('click', () => this.hpCancel());
+    hps('compose-hp-dest-pick')?.addEventListener('click', async () => {
+      try {
+        const f = await window.api.selectFolder();
+        if (f) { this._hpDest = f; this._syncHpParamsUI(); }
+      } catch (_) { /* cancelled */ }
+    });
+    hps('compose-hp-dest-clear')?.addEventListener('click', () => {
+      this._hpDest = '';
+      this._syncHpParamsUI();
+    });
+    const hpBs = hps('compose-hp-bracket-size');
+    if (hpBs) hpBs.addEventListener('change', () => this._updateHpUI());
+    const hpDg = hps('compose-hp-deghost');
+    if (hpDg) {
+      hpDg.addEventListener('input', () => {
+        const lab = hps('compose-hp-deghost-val');
+        if (lab) lab.textContent = (parseInt(hpDg.value, 10) || 0) + '%';
+      });
+    }
+    const hpproj = hps('compose-hp-projections');
+    if (hpproj) {
+      hpproj.addEventListener('click', (e) => {
+        const btn = e.target.closest('.compose-mode');
+        if (!btn) return;
+        this._setHpProjection(btn.dataset.hpmode || 'auto');
+      });
+    }
+    const hpcands = hps('compose-hp-candidates');
+    if (hpcands) {
+      hpcands.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-hact]');
+        if (!btn) return;
+        const card = btn.closest('.hp-cand');
+        if (!card) return;
+        const idx = parseInt(card.dataset.hi, 10);
+        if (!Number.isFinite(idx)) return;
+        if (btn.dataset.hact === 'up') this.hpMove(idx, -1);
+        else if (btn.dataset.hact === 'down') this.hpMove(idx, 1);
+        else if (btn.dataset.hact === 'remove') this.hpRemove(idx);
+      });
+    }
     if (window.api && window.api.onPythonEvent) {
       window.api.onPythonEvent((name, data) => {
         if (name === 'hdr_merge_progress') this._onProgress(data || {});
         if (name === 'stack_progress') this._onStackProgress(data || {});
         if (name === 'panorama_progress') this._onPanoProgress(data || {});
+        if (name === 'hdr_panorama_progress') this._onHpProgress(data || {});
       });
     }
   },
@@ -1264,7 +1325,7 @@ const ComposePage = {
     document.querySelectorAll('#compose-tabs .compose-tab').forEach(b => {
       b.classList.toggle('active', b.dataset.tab === 'pano');
     });
-    ['hdr', 'stack', 'pano'].forEach(tbn => {
+    ['hdr', 'stack', 'pano', 'hdrpano'].forEach(tbn => {
       const panel = $(`compose-${tbn}-panel`);
       if (panel) panel.classList.toggle('hidden', tbn !== 'pano');
     });
@@ -1813,6 +1874,369 @@ const ComposePage = {
           if (typeof Workbench !== 'undefined') {
             Workbench.addPhotos([{ path, name: this._name(path), ext: (path.split('.').pop() || '').toLowerCase(), thumb: '' }],
               { source: 'pano', active: path, selectAdded: true });
+          }
+          App.setPage('photo-edit');
+          if (typeof PhotoEditPage !== 'undefined' && PhotoEditPage._openEditor) {
+            PhotoEditPage._openEditor(path);
+          }
+        }
+      });
+    }
+  },
+
+  // ════════════════════════════════════════════════════════════════════
+  // HDR 全景（0.16.0）：多机位 × 包围曝光 → 逐机位 HDR → 16-bit 全景
+  // ════════════════════════════════════════════════════════════════════
+
+  _hpPaths() { return this.hpCandidates.map(c => c.path); },
+
+  hpAddBatch() {
+    if (typeof Workbench === 'undefined') return;
+    const photos = Workbench.getPhotos() || [];
+    if (!photos.length) { App.toast(t('composeNoBatch'), 'info'); return; }
+    this.hpAddPaths(photos.map(f => f.path));
+  },
+
+  async hpPickFiles() {
+    try {
+      const filter = (typeof PhotoEditPage !== 'undefined' && PhotoEditPage._IMAGE_FILTER)
+        || [{ name: 'Photos', extensions: [
+          'jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp', 'heic', 'heif',
+          'arw', 'cr2', 'cr3', 'nef', 'nrw', 'raf', 'rw2', 'orf', 'pef',
+          'dng', 'srw', 'x3f', 'rwl', 'raw'] }];
+      const files = await window.api.selectFiles(filter);
+      if (files && files.length) this.hpAddPaths(files);
+    } catch (_) { /* cancelled */ }
+  },
+
+  async hpPickFolder() {
+    try {
+      const folder = await window.api.selectFolder();
+      if (!folder) return;
+      const r = await window.api.sendCommand('list_images_in_folder', { folder });
+      const paths = (r.images || []).map(p => (typeof p === 'string' ? p : p.path)).filter(Boolean);
+      if (!paths.length) { App.toast(t('pepFolderEmpty'), 'warning'); return; }
+      this.hpAddPaths(paths);
+    } catch (e) {
+      App.toast(t('fbLoadFail'), 'error');
+    }
+  },
+
+  hpAddPaths(paths) {
+    if (this._hpBusy) { App.toast(t('composeBusyTip'), 'warning'); return; }
+    const existing = new Set(this.hpCandidates.map(c => this._norm(c.path)));
+    let added = 0, overflow = false;
+    (paths || []).forEach(p => {
+      if (!p || typeof p !== 'string') return;
+      const norm = this._norm(p);
+      if (existing.has(norm)) return;
+      if (this.hpCandidates.length >= 105) { overflow = true; return; }
+      existing.add(norm);
+      this.hpCandidates.push({ path: p, name: this._name(p), thumb: '' });
+      added += 1;
+    });
+    if (overflow) App.toast(t('composeHpMax105'), 'warning');
+    if (!added) {
+      if ((paths || []).length && !overflow) App.toast(t('composeNoNew'), 'info');
+      return;
+    }
+    this._renderHpCandidates();
+    this._updateHpUI();
+    this._loadHpThumbs();
+  },
+
+  hpClear() {
+    if (this._hpBusy) { App.toast(t('composeBusyTip'), 'warning'); return; }
+    this.hpCandidates = [];
+    this._renderHpCandidates();
+    this._updateHpUI();
+    const el = this._$('compose-hp-results');
+    if (el) el.innerHTML = '';
+  },
+
+  hpSortName() {
+    if (this._hpBusy || this.hpCandidates.length < 2) return;
+    this.hpCandidates.sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+    this._renderHpCandidates();
+    this._updateHpUI();
+  },
+
+  hpMove(idx, dir) {
+    if (this._hpBusy) return;
+    const j = idx + dir;
+    if (idx < 0 || idx >= this.hpCandidates.length || j < 0 || j >= this.hpCandidates.length) return;
+    const arr = this.hpCandidates;
+    const tmp = arr[idx]; arr[idx] = arr[j]; arr[j] = tmp;
+    this._renderHpCandidates();
+    this._updateHpUI();
+  },
+
+  hpRemove(idx) {
+    if (this._hpBusy) return;
+    if (idx < 0 || idx >= this.hpCandidates.length) return;
+    this.hpCandidates.splice(idx, 1);
+    this._renderHpCandidates();
+    this._updateHpUI();
+  },
+
+  _renderHpCandidates() {
+    const wrap = this._$('compose-hp-candidates');
+    if (!wrap) return;
+    const n = this.hpCandidates.length;
+    const cnt = this._$('compose-hp-cand-count');
+    if (cnt) cnt.textContent = String(n);
+    if (!n) {
+      wrap.innerHTML = `<div class="compose-cand-empty"><i class="ph ph-camera-plus"></i> <span>${this._esc(t('composeHpCandEmpty'))}</span></div>`;
+      return;
+    }
+    wrap.innerHTML = this.hpCandidates.map((c, i) => {
+      const src = this._thumbSrc(c);
+      return `<div class="compose-cand hp-cand" data-hi="${i}" title="${this._esc(c.path)}">
+        <span class="pano-cand-order">${i + 1}</span>
+        <span class="compose-cand-thumb">${src
+          ? `<img src="${src}" loading="lazy" onerror="this.style.display='none'">`
+          : ''}<i class="ph ph-image"${src ? ' style="display:none"' : ''}></i></span>
+        <span class="compose-cand-name">${this._esc(c.name)}</span>
+        <span class="pano-cand-actions">
+          <button type="button" class="pano-cand-btn" data-hact="up" ${i === 0 ? 'disabled' : ''} title="${this._esc(t('composePanoMoveUp'))}"><i class="ph ph-arrow-up"></i></button>
+          <button type="button" class="pano-cand-btn" data-hact="down" ${i === n - 1 ? 'disabled' : ''} title="${this._esc(t('composePanoMoveDown'))}"><i class="ph ph-arrow-down"></i></button>
+          <button type="button" class="pano-cand-btn" data-hact="remove" title="${this._esc(t('composePanoRemove'))}"><i class="ph ph-x"></i></button>
+        </span>
+      </div>`;
+    }).join('');
+  },
+
+  async _loadHpThumbs() {
+    if (this._hpThumbsLoading) return;
+    const need = this.hpCandidates.filter(c => !c.thumb);
+    if (!need.length) return;
+    this._hpThumbsLoading = true;
+    try {
+      for (let i = 0; i < need.length; i += 40) {
+        const batch = need.slice(i, i + 40);
+        try {
+          const r = await window.api.sendCommand('get_thumbnails', {
+            paths: batch.map(c => c.path),
+          });
+          if (r && r.thumbs) {
+            Object.entries(r.thumbs).forEach(([p, th]) => {
+              const c = this.hpCandidates.find(x => x.path === p);
+              if (c) c.thumb = th;
+            });
+          }
+        } catch (_) { /* keep placeholder */ }
+      }
+    } finally {
+      this._hpThumbsLoading = false;
+    }
+    this._renderHpCandidates();
+  },
+
+  _setHpProjection(mode) {
+    const valid = ['auto', 'cylindrical', 'spherical', 'perspective'];
+    this.hpProjection = valid.includes(mode) ? mode : 'auto';
+    this._syncHpParamsUI();
+  },
+
+  _syncHpParamsUI() {
+    document.querySelectorAll('#compose-hp-projections .compose-mode').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.hpmode === this.hpProjection);
+    });
+    const dest = this._$('compose-hp-dest');
+    if (dest) dest.value = this._hpDest || '';
+    const dg = this._$('compose-hp-deghost');
+    const dgl = this._$('compose-hp-deghost-val');
+    if (dgl && dg) dgl.textContent = (parseInt(dg.value, 10) || 0) + '%';
+  },
+
+  _hpBracketSize() {
+    const el = this._$('compose-hp-bracket-size');
+    return el ? (parseInt(el.value, 10) || 3) : 3;
+  },
+
+  _hpTileInfo() {
+    const n = this.hpCandidates.length;
+    const bs = this._hpBracketSize();
+    const tiles = bs ? Math.floor(n / bs) : 0;
+    const valid = n >= 4 && n % bs === 0 && tiles >= 2 && tiles <= 15;
+    return { n, bs, tiles, valid };
+  },
+
+  _hpParams() {
+    const g = id => this._$(id);
+    const dgRaw = parseInt((g('compose-hp-deghost') || {}).value, 10);
+    const deghostOn = g('compose-hp-deghost-chk') ? !!g('compose-hp-deghost-chk').checked : true;
+    return {
+      bracket_size: this._hpBracketSize(),
+      align: g('compose-hp-align') ? !!g('compose-hp-align').checked : true,
+      deghost: deghostOn ? (Number.isFinite(dgRaw) ? dgRaw : 50) : 0,
+      projection: this.hpProjection || 'auto',
+      auto_crop: g('compose-hp-autocrop') ? !!g('compose-hp-autocrop').checked : true,
+      exposure_match: g('compose-hp-expmatch') ? !!g('compose-hp-expmatch').checked : true,
+    };
+  },
+
+  _updateHpUI() {
+    const info = this._hpTileInfo();
+    const startBtn = this._$('compose-hp-start');
+    if (startBtn) startBtn.disabled = this._hpBusy || !info.valid;
+    const cancelBtn = this._$('compose-hp-cancel');
+    if (cancelBtn) cancelBtn.classList.toggle('hidden', !this._hpBusy);
+  },
+
+  async hpStart() {
+    if (this._hpBusy) return;
+    const p = this._hpParams();
+    const info = this._hpTileInfo();
+    if (!info.valid) {
+      App.toast(t('composeHpInvalid', { n: info.n, bs: p.bracket_size }), 'warning');
+      return;
+    }
+    const ok = await Modal.showConfirm(
+      t('composeStart'),
+      t('composeHpConfirm', {
+        tiles: info.tiles, each: p.bracket_size,
+        dest: this._hpDest || t('composeDestDefault'),
+      })
+    );
+    if (!ok) return;
+    this._hpBusy = true;
+    const resEl = this._$('compose-hp-results');
+    if (resEl) resEl.innerHTML = '';
+    const taskId = 'hdrpano-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    this._hpActiveTask = taskId;
+    const prog = this._$('compose-hp-progress');
+    const fill = this._$('compose-hp-progress-fill');
+    const ptext = this._$('compose-hp-progress-text');
+    if (prog) prog.classList.remove('hidden');
+    if (fill) fill.style.width = '0%';
+    if (ptext) ptext.textContent = t('composeHpProgressTile', { i: 0, n: info.tiles });
+    const act = (typeof Activity !== 'undefined')
+      ? Activity.start({
+        title: t('composeTitle') + ' · ' + t('composeTabHdrPano'),
+        detail: t('composeHpConfirm', {
+          tiles: info.tiles, each: p.bracket_size,
+          dest: this._hpDest || t('composeDestDefault'),
+        }),
+        total: info.n, cancelable: true,
+        onCancel: () => {
+          window.api.sendCommand('cancel_batch_task', { task_id: taskId }).catch(() => {});
+        },
+      })
+      : '';
+    this._updateHpUI();
+    try {
+      const r = await window.api.sendCommand('merge_hdr_panorama', {
+        paths: this._hpPaths(), bracket_size: p.bracket_size, align: p.align,
+        deghost: p.deghost, projection: p.projection, auto_crop: p.auto_crop,
+        exposure_match: p.exposure_match, dest_dir: this._hpDest || '',
+        task_id: taskId,
+      });
+      if (!r || r.error) {
+        const cancelled = r && (r.cancelled || String(r.error).toLowerCase().includes('cancel'));
+        if (cancelled) {
+          App.toast(t('composeDoneCancelled', { ok: 0, fail: 0 }), 'warning');
+          if (act && typeof Activity !== 'undefined' && Activity.markCancelled) Activity.markCancelled(act);
+          return;
+        }
+        throw new Error((r && r.error) || 'failed');
+      }
+      App.toast(t('composeHpDone', {
+        tiles: r.tiles_count || info.tiles, w: r.width, h: r.height,
+      }), 'success');
+      if (act && typeof Activity !== 'undefined') {
+        Activity.finish(act, { detail: `${r.width}×${r.height}` });
+      }
+      this._renderHpResults([r]);
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      App.toast(t('composeHpFail') + msg, 'error');
+      if (act && typeof Activity !== 'undefined') Activity.fail(act, msg);
+    } finally {
+      this._hpBusy = false;
+      this._hpActiveTask = '';
+      if (prog) prog.classList.add('hidden');
+      this._updateHpUI();
+    }
+  },
+
+  async hpCancel() {
+    if (!this._hpBusy || !this._hpActiveTask) return;
+    try {
+      await window.api.sendCommand('cancel_batch_task', { task_id: this._hpActiveTask });
+      const ptext = this._$('compose-hp-progress-text');
+      if (ptext) ptext.textContent = t('composeCancelling');
+    } catch (_) { /* ignore */ }
+  },
+
+  _onHpProgress(data) {
+    if (!this._hpBusy) return;
+    if (data.task_id && this._hpActiveTask && data.task_id !== this._hpActiveTask) return;
+    const fill = this._$('compose-hp-progress-fill');
+    const ptext = this._$('compose-hp-progress-text');
+    const phase = String(data.phase || '');
+    const done = Number(data.done) || 0;
+    const total = Number(data.total) || 1;
+    const info = this._hpTileInfo();
+    let ratio = total > 0 ? Math.min(1, done / total) : 0;
+    if (phase === 'encode' || phase === 'stitch_encode') ratio = 1;
+    if (fill) fill.style.width = Math.round(ratio * 100) + '%';
+    if (ptext) {
+      if (phase === 'hdr') {
+        ptext.textContent = t('composeHpProgressTile', { i: done, n: Math.max(total, info.tiles) }) +
+          (data.message ? ' · ' + data.message : '');
+      } else if (phase.startsWith('stitch_')) {
+        const sub = phase.slice(7);
+        ptext.textContent = t('composeHpProgressStitch', { phase: sub, done, total });
+      } else if (phase === 'done') {
+        ptext.textContent = t('composePanoPhaseDone');
+      }
+    }
+  },
+
+  _renderHpResults(results) {
+    const el = this._$('compose-hp-results');
+    if (!el) return;
+    el.innerHTML = (results || []).map((r) => {
+      const preview = r.path || '';
+      const tiff = r.tiff_path || preview;
+      const src = preview ? `local-image://x/?p=${encodeURIComponent(preview)}` : '';
+      const warn = (r.warnings && r.warnings.length)
+        ? `<div class="compose-result-warn">⚠ ${this._esc(r.warnings.join('；'))}</div>` : '';
+      return `<div class="compose-result-item" data-preview="${this._esc(preview)}" data-reveal="${this._esc(tiff)}">
+        <div class="compose-result-thumb">${src
+          ? `<img src="${src}" loading="lazy" onerror="this.style.display='none'">`
+          : '<i class="ph ph-camera-plus"></i>'}</div>
+        <div class="compose-result-body">
+          <div class="compose-result-title"><i class="ph ph-check-circle"></i> ${this._esc(t('composeHpResultTitle'))}
+            <span class="badge">16-bit</span> <span class="badge">${r.width || '?'}×${r.height || '?'}</span>
+            <span class="badge">${this._esc(t('composeHpTilesBadge', { n: r.tiles_count || 0 }))}</span></div>
+          <div class="compose-result-path" title="${this._esc(tiff)}">${this._esc(tiff)}</div>
+          ${warn}
+          <div class="compose-result-actions">
+            <button class="btn btn-outline btn-sm" data-ract="reveal"><i class="ph ph-folder-open"></i> ${this._esc(t('catReveal'))}</button>
+            <button class="btn btn-primary btn-sm" data-ract="edit"><i class="ph ph-sliders-horizontal"></i> ${this._esc(t('composeOpenInRetouch'))}</button>
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+    try { if (results && results.length) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (_) {}
+    if (!el.dataset.bound) {
+      el.dataset.bound = '1';
+      el.addEventListener('click', (e) => {
+        const item = e.target.closest('.compose-result-item');
+        if (!item || !item.dataset.preview) return;
+        const path = item.dataset.preview;
+        const revealPath = item.dataset.reveal || path;
+        const act = e.target.closest('[data-ract]');
+        if (!act) return;
+        if (act.dataset.ract === 'reveal') {
+          window.api.showItemInFolder(revealPath);
+        } else if (act.dataset.ract === 'edit') {
+          if (typeof Workbench !== 'undefined') {
+            Workbench.addPhotos([{ path, name: this._name(path), ext: (path.split('.').pop() || '').toLowerCase(), thumb: '' }],
+              { source: 'hdrpano', active: path, selectAdded: true });
           }
           App.setPage('photo-edit');
           if (typeof PhotoEditPage !== 'undefined' && PhotoEditPage._openEditor) {

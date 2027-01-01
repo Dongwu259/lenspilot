@@ -842,6 +842,12 @@ def _local_adjustments(arr, adj):
         v = float(adj.get(key, 0.0) or 0.0)
         if abs(v) > 1e-3:
             arr = fn(arr, v)
+    cv = adj.get("curves")
+    if isinstance(cv, dict) and cv:
+        arr = curves(arr, cv)
+    cw = adj.get("color_wheels")
+    if isinstance(cw, dict) and cw:
+        arr = color_wheels(arr, cw)
     return arr
 
 
@@ -859,22 +865,13 @@ def masks(arr, masks_list):
             if not (m.get("type") in lm.MASK_TYPES
                     or any(c.get("type") in lm.MASK_TYPES for c in comps)):
                 continue
-            adj = {}
-            for k, v in (m.get("adjustments") or {}).items():
-                if k not in lm.ADJ_DEFAULTS:
-                    continue
-                v = float(v)
-                if abs(v - lm.ADJ_DEFAULTS[k]) > 1e-4:
-                    adj[k] = v
-            if not adj:
-                continue
             amt_raw = m.get("amount", 1.0)
             amount = min(2.0, max(0.0, float(1.0 if amt_raw is None else amt_raw)))
             if amount <= 1e-3:
                 continue
-            if abs(amount - 1.0) > 1e-3:
-                adj = {k: lm.ADJ_DEFAULTS[k] + (v - lm.ADJ_DEFAULTS[k]) * amount
-                       for k, v in adj.items()}
+            adj = lm._extract_mask_adj(m, amount)
+            if not adj:
+                continue
             h, w = out.shape[:2]
             need_px = any(c.get("type") in lm._PIXEL_TYPES for c in comps)
             rgb01 = out if need_px else None

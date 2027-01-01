@@ -610,8 +610,8 @@ def edits_to_crs(edits, image_size=None):
         attrs["CropAngle"] = _fmt(max(-45.0, min(45.0, rot)))
 
     for k in ("lut_file", "log_curve", "wb_reference", "auto_tone", "masks",
-              "spots", "redeye", "optics", "optics_profile", "auto_levels",
-              "auto_exposure", "auto_straighten", "sepia", "srgb",
+              "spots", "redeye", "optics", "optics_profile", "point_color",
+              "auto_levels", "auto_exposure", "auto_straighten", "sepia", "srgb",
               "rotation", "flip_h", "flip_v"):
         v = e.get(k)
         if v not in (None, "", 0, 0.0, False, [], {}):

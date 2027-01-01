@@ -142,7 +142,7 @@ def _apply_perspective_float(arr, persp, focal_mm=None):
     try:
         import cv2
         from perspective_fix import (normalize_perspective, is_perspective_active,
-                                     _homography_for, auto_crop_rect)
+                                     _homography_for_persp, auto_crop_rect)
     except Exception:
         return arr
     p = normalize_perspective(persp)
@@ -152,7 +152,7 @@ def _apply_perspective_float(arr, persp, focal_mm=None):
     if w < 2 or h < 2:
         return arr
     try:
-        H = _homography_for(w, h, p["vertical"], p["horizontal"], p["scale"], focal_mm)
+        H = _homography_for_persp(p, w, h, focal_mm)
         rect = auto_crop_rect(w, h, p, focal_mm=focal_mm)
         if p["auto_crop"] and rect is not None:
             x0, y0, x1, y1 = rect
@@ -364,6 +364,15 @@ def apply_pixel_float(arr, edits, cancel_check=None):
         cw = e.get("color_wheels")
         if cw and isinstance(cw, dict):
             img = fo.color_wheels(img, cw)
+    except Exception:
+        pass
+    try:
+        pcv = e.get("point_color")
+        if pcv:
+            from photo_s.grade import parse_point_color_targets
+            targets = parse_point_color_targets(pcv)
+            if targets:
+                img = fo.point_color(img, targets)
     except Exception:
         pass
     _check_cancel(cancel_check)

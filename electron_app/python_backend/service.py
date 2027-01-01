@@ -466,7 +466,8 @@ def handle_clear_user_data(params):
             except Exception as e: errors.append(str(e))
 
     # Directories to delete (recursively)
-    for sub in ['model', 'thumbs', 'heatmaps', 'preferences', 'agent_kb', 'skills']:
+    for sub in ['model', 'thumbs', 'heatmaps', 'preferences', 'agent_kb', 'skills',
+                'develop', 'preview_cache']:
         d = os.path.join(data_dir, sub)
         if os.path.isdir(d):
             try: shutil.rmtree(d); deleted.append(d)
@@ -488,6 +489,12 @@ def handle_clear_user_data(params):
     try:
         import project_store
         project_store._ready.discard(project_store.project_path())
+        project_store._uid_cache.pop(project_store.project_path(), None)
+    except Exception:
+        pass
+    try:
+        import preview_cache
+        preview_cache._uid_cache.clear()
     except Exception:
         pass
 
@@ -705,6 +712,24 @@ if __name__ == "__main__":
         register_annotation_dataset_handlers()
     except Exception as e:
         send_log(f"Warning: annotation_dataset not loaded: {e}", "error")
+
+    try:
+        from preview_cache import register_handlers as register_preview_cache_handlers
+        register_preview_cache_handlers()
+    except Exception as e:
+        send_log(f"Warning: preview_cache not loaded: {e}", "error")
+
+    try:
+        from hdr_panorama import register_handlers as register_hdr_panorama_handlers
+        register_hdr_panorama_handlers()
+    except Exception as e:
+        send_log(f"Warning: hdr_panorama not loaded: {e}", "error")
+
+    try:
+        from project_package import register_handlers as register_project_package_handlers
+        register_project_package_handlers()
+    except Exception as e:
+        send_log(f"Warning: project_package not loaded: {e}", "error")
 
     try:
         from feedback_uploader import register_handlers as register_feedback_handlers

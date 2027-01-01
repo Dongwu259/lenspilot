@@ -2772,3 +2772,25 @@ select.pex-input { flex:1; }
 .profile-list { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; }
 .profile-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg2); }
 .profile-item small { font-size: 11px; }
+/* ── 0.16.0 点颜色 / 蒙版曲线色轮 ── */
+#pe-pc-tools input[type="color"] { width: 30px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--bg2); cursor: pointer; }
+.pe-pc-list { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.pe-pc-card { border: 1px solid var(--border); border-radius: 8px; padding: 5px 6px 3px; background: var(--bg2); }
+.pe-pc-head { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; font-size: 11.5px; color: var(--text2); }
+.pe-pc-swatch { width: 16px; height: 16px; border-radius: 4px; border: 1px solid rgba(255,255,255,.35); flex: none; }
+.pe-pc-rgb { font-family: ui-monospace, monospace; font-size: 10.5px; color: var(--text3); }
+.pe-pc-del { margin-left: auto; border: none; background: transparent; color: var(--text3); cursor: pointer; font-size: 11px; padding: 1px 4px; border-radius: 4px; }
+.pe-pc-del:hover { color: var(--danger, #f87171); background: rgba(255,255,255,.06); }
+#pe-ma-wheels-wrap .pe-wheels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#pe-guide-layer { position: absolute; inset: 0; z-index: 7; pointer-events: none; }
+#pe-guide-layer.active { pointer-events: auto; cursor: crosshair; }
+#pe-guide-canvas { width: 100%; height: 100%; display: block; }
+/* ── 0.16.0 溢出提示（clipping overlay / 直方图标记） ── */
+#pe-clip-layer { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+#pe-clip-canvas { width: 100%; height: 100%; display: block; }
+.pe-scope-btn { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; border: 1px solid transparent; background: transparent; color: var(--text3); cursor: pointer; font-size: 9.5px; line-height: 1; padding: 2px 5px; border-radius: 999px; }
+.pe-scope-btn:hover { color: var(--text); background: var(--bg1); }
+.pe-scope-btn.active { color: #fbbf24; border-color: rgba(251,191,36,.45); background: rgba(251,191,36,.12); }
+.pe-clip-stats { font-size: 9.5px; color: var(--text3); line-height: 1.4; padding: 1px 2px 0; letter-spacing: .02em; }
+.pe-clip-stats .clip-hi { color: #f87171; }
+.pe-clip-stats .clip-lo { color: #60a5fa; }
